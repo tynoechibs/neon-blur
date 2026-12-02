@@ -14,7 +14,8 @@
     "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit",
     "build:client": "vite build",
     "build:server": "tsc -p tsconfig.server.json",
-    "build": "npm run typecheck && npm run build:client && npm run build:server",
+    "build:world-preview": "node scripts/build-world-preview.mjs",
+    "build": "npm run typecheck && npm run build:client && npm run build:server && npm run build:world-preview",
     "start": "node dist-server/server/index.js"
   },
   "engines": {

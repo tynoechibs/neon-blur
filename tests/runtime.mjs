@@ -9,6 +9,9 @@ import { RaceEngine } from '../src/server/raceEngine.js';
 import { getTrack } from '../src/shared/track.js';
 import { CarVisual } from '../src/client/game/carMesh.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { buildRealisticRoadway } from '../src/client/game/road/asphaltGenerator.js';
+import { createJerseyBarrier, createWBeam } from '../src/client/game/world/barrierGeometry.js';
+import { RoadSlice } from '../src/client/game/world/roadSlice.js';
 
 const command = (seq, extra = {}) => ({ seq, throttle: 1, brake: 0, steer: 0, drift: false, ...extra });
 const player = (id) => ({ id, name: id, carId: 'apex_gt', skinId: 'midnight_sapphire', modId: 'overcharge', isHost: true, isBot: false, ready: true });
@@ -185,4 +188,40 @@ test('custom models retain effects, hide duplicate wheels and isolate rival pain
     globalThis.fetch = originalFetch;
     globalThis.document = originalDocument;
   }
+});
+
+test('road paint is front-facing and can be hit from the driving side of the road', () => {
+  const originalDocument=globalThis.document,originalLoad=THREE.TextureLoader.prototype.load;
+  const context=new Proxy({},{get:(_target,key)=>key==='createRadialGradient'||key==='createLinearGradient'
+    ?()=>({addColorStop(){}}):()=>{}});
+  globalThis.document={createElement:()=>({width:0,height:0,getContext:()=>context})};
+  THREE.TextureLoader.prototype.load=function(){return new THREE.Texture();};
+  try {
+    const track=getTrack('harbor_expressway');
+    const road=buildRealisticRoadway(track,new THREE.MeshStandardMaterial());
+    const sample=track.sampleAtS(50);
+    const ray=new THREE.Raycaster(new THREE.Vector3(sample.x,sample.y+4,sample.z),new THREE.Vector3(0,-1,0));
+    road.markingsMesh.updateMatrixWorld(true);
+    assert.ok(ray.intersectObject(road.markingsMesh).length>0,'lane-paint geometry must face upward');
+    assert.ok(road.roadMesh.geometry.getAttribute('normal').getY(10)>0.9);
+  } finally {globalThis.document=originalDocument;THREE.TextureLoader.prototype.load=originalLoad;}
+});
+
+test('jersey barriers have a wide foot and guardrails have a corrugated steel profile',()=>{
+  const jersey=createJerseyBarrier(4.5),rail=createWBeam(4.5);
+  jersey.computeBoundingBox();rail.computeBoundingBox();
+  assert.ok(Math.abs(jersey.boundingBox.max.x-0.46)<0.001);
+  const positions=jersey.getAttribute('position');
+  for(let i=0;i<positions.count;i++)if(positions.getY(i)>0.5)assert.ok(Math.abs(positions.getX(i))<0.15);
+  assert.ok(rail.boundingBox.max.x-rail.boundingBox.min.x>0.09);
+  assert.ok(rail.boundingBox.max.x-rail.boundingBox.min.x<0.1);
+  jersey.dispose();rail.dispose();
+});
+
+test('road reflections turn off for dry weather, daylight and low quality',()=>{
+  const slice=new RoadSlice(getTrack('harbor_expressway'));
+  slice.setMood(true);slice.update();assert.equal(slice.reflector.visible,true);
+  slice.setQuality(false);slice.update();assert.equal(slice.reflector.visible,false);
+  slice.setQuality(true);slice.setWetness(0);slice.update();assert.equal(slice.reflector.visible,false);
+  slice.setWetness(1);slice.setMood(false);slice.update();assert.equal(slice.reflector.visible,false);
 });

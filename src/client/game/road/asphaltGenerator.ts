@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { NeonTrack } from '../../../shared/track.js';
+import { configureWetRoad, loadScannedAsphalt } from '../world/wetRoad.js';
 
 export interface RoadBuildResult {
   roadMesh: THREE.Mesh;
@@ -7,6 +8,7 @@ export interface RoadBuildResult {
   brakingSkidsMesh: THREE.Mesh | null;
   curbMesh: THREE.Mesh;
   deckMesh: THREE.Mesh;
+  setWetness: (value: number) => void;
 }
 
 /**
@@ -26,6 +28,7 @@ export function buildRealisticRoadway(
   const roadNorm: number[] = [];
   const roadUv: number[] = [];
   const roadIdx: number[] = [];
+  const roadDistance: number[] = [];
 
   // Alpha-tested road markings decal ribbon slightly offset above road
   const markPos: number[] = [];
@@ -56,6 +59,7 @@ export function buildRealisticRoadway(
     roadPos.push(lx, sm.y, lz, rx, sm.y, rz);
     roadNorm.push(0, 1, 0, 0, 1, 0);
     roadUv.push(0, vCoord, 1, vCoord);
+    roadDistance.push(s,s);
 
     markPos.push(lx, sm.y + 0.018, lz, rx, sm.y + 0.018, rz);
     markNorm.push(0, 1, 0, 0, 1, 0);
@@ -87,14 +91,14 @@ export function buildRealisticRoadway(
       const b = a + 1;
       const c = a + 2;
       const d = a + 3;
-      roadIdx.push(a, c, b, b, c, d);
-      markIdx.push(a, c, b, b, c, d);
+      roadIdx.push(a, b, c, b, d, c);
+      markIdx.push(a, b, c, b, d, c);
 
       const cb = i * 4;
       // Left curb top bevel
-      curbIdx.push(cb + 1, cb + 5, cb + 0, cb + 0, cb + 5, cb + 4);
+      curbIdx.push(cb + 1, cb + 0, cb + 5, cb + 0, cb + 4, cb + 5);
       // Right curb top bevel
-      curbIdx.push(cb + 2, cb + 6, cb + 3, cb + 3, cb + 6, cb + 7);
+      curbIdx.push(cb + 2, cb + 3, cb + 6, cb + 3, cb + 7, cb + 6);
     }
   }
 
@@ -104,31 +108,26 @@ export function buildRealisticRoadway(
   roadGeo.setAttribute('position', new THREE.Float32BufferAttribute(roadPos, 3));
   roadGeo.setAttribute('normal', new THREE.Float32BufferAttribute(roadNorm, 3));
   roadGeo.setAttribute('uv', new THREE.Float32BufferAttribute(roadUv, 2));
+  roadGeo.setAttribute('roadDistance', new THREE.Float32BufferAttribute(roadDistance, 1));
   roadGeo.setIndex(roadIdx);
+  roadGeo.computeVertexNormals();
 
-  const roadMat = new THREE.MeshStandardMaterial({
+  const roadMat = new THREE.MeshPhysicalMaterial({
     color: 0xffffff,
     map: asphaltMaps.albedo,
     roughnessMap: asphaltMaps.roughness,
     bumpMap: asphaltMaps.bump,
     bumpScale: 0.045,
-    roughness: 0.82,
-    metalness: 0.05,
-    envMapIntensity: 0.55,
+    roughness: 0.95,
+    metalness: 0,
+    envMapIntensity: 0.24,
     side: THREE.DoubleSide,
   });
 
-  // Blend in downloaded CC0 Poly Haven asphalt normal/roughness for micro-aggregate crispness
-  const texLoader = new THREE.TextureLoader();
-  texLoader.load('/assets/textures/asphalt_nor.jpg', (norTex) => {
-    norTex.wrapS = THREE.RepeatWrapping;
-    norTex.wrapT = THREE.RepeatWrapping;
-    norTex.repeat.set(3, 2);
-    norTex.anisotropy = 8;
-    roadMat.normalMap = norTex;
-    roadMat.normalScale = new THREE.Vector2(0.55, 0.55);
-    roadMat.needsUpdate = true;
-  });
+  const wetness = configureWetRoad(roadMat);
+  // Limit this first art pass to Harbor; the other tracks keep a dry surface.
+  wetness.value = track.id === 'harbor_expressway' ? 1 : 0;
+  loadScannedAsphalt(roadMat, hw*2);
 
   const roadMesh = new THREE.Mesh(roadGeo, roadMat);
   roadMesh.receiveShadow = true;
@@ -175,7 +174,8 @@ export function buildRealisticRoadway(
   // 4. Braking-zone dark rubber skid decals at corner entries
   const brakingSkidsMesh = buildBrakingZoneSkids(track);
 
-  return { roadMesh, markingsMesh, brakingSkidsMesh, curbMesh, deckMesh };
+  return { roadMesh, markingsMesh, brakingSkidsMesh, curbMesh, deckMesh,
+    setWetness: (value) => { wetness.value=Math.max(0,Math.min(1,value)); } };
 }
 
 function createProceduralAsphaltMaps(): {

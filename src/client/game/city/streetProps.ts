@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { NeonTrack } from '../../../shared/track.js';
 import { UrbanMaterialLibrary } from '../materials.js';
+import { createJerseyBarrier, createWBeam } from '../world/barrierGeometry.js';
 
 export interface StreetPropsHandle {
   coreGroup: THREE.Group;
@@ -227,11 +228,11 @@ export function buildStreetProps(
   };
 
   // Jersey barrier geometry (sloped concrete profile)
-  const jerseyGeo = new THREE.BoxGeometry(0.75, 1.12, barrierStep + 0.15);
+  const jerseyGeo = createJerseyBarrier(barrierStep - 0.07);
   addInst(jerseyGeo, mats.concrete, jerseyMatrices, coreGroup, true, true);
 
   // Steel W-beam guardrail + I-posts
-  const railBeamGeo = new THREE.BoxGeometry(0.16, 0.36, barrierStep + 0.25);
+  const railBeamGeo = createWBeam(barrierStep + 0.18);
   const railPostGeo = new THREE.BoxGeometry(0.12, 0.96, 0.12);
   addInst(railBeamGeo, mats.steelGuardrail, railBeamMatrices, coreGroup, true, true);
   addInst(railPostGeo, mats.darkSteel, railPostMatrices, coreGroup, true, true);

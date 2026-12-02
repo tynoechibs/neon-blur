@@ -5,6 +5,7 @@ import { buildUrbanBuildings } from './city/buildingGenerator.js';
 import { buildStreetProps, StreetPropsHandle } from './city/streetProps.js';
 import { UrbanMaterialLibrary } from './materials.js';
 import { buildRealisticRoadway } from './road/asphaltGenerator.js';
+import { RoadSlice } from './world/roadSlice.js';
 
 interface DestructibleCone {
   mesh: THREE.Mesh;
@@ -34,12 +35,15 @@ export class TrackBuilder {
   private cones: DestructibleCone[] = [];
   private streetProps: StreetPropsHandle;
   private elapsedTime = 0;
+  private roadSlice: RoadSlice | null = null;
+  private roadWetness!: (value: number) => void;
 
   constructor(track: NeonTrack) {
     this.buildDaylightSkyAndGround();
 
     // 1. Photorealistic worn asphalt, markings, braking skids & weathered concrete curbs
     const road = buildRealisticRoadway(track, this.mats.curbWeathered);
+    this.roadWetness=road.setWetness;
     this.group.add(road.roadMesh, road.markingsMesh, road.curbMesh, road.deckMesh);
     if (road.brakingSkidsMesh) this.group.add(road.brakingSkidsMesh);
 
@@ -66,14 +70,19 @@ export class TrackBuilder {
     this.buildDestructibleCones(track);
 
     this.group.add(this.highDetailGroup);
+    if(track.id==='harbor_expressway') {
+      this.roadSlice=new RoadSlice(track);
+      this.group.add(this.roadSlice.group);
+    }
   }
 
   public setLightingMood(mood: LightingMood): void {
+    this.roadSlice?.setMood(mood==='overcast_dusk');
     if (!this.skyMat) return;
     if (mood === 'overcast_dusk') {
-      this.skyMat.uniforms.uZenith.value.setHex(0x2c3b4f);
-      this.skyMat.uniforms.uHorizon.value.setHex(0x6b7888);
-      this.skyMat.uniforms.uSunGlow.value.setHex(0xe89a64);
+      this.skyMat.uniforms.uZenith.value.setHex(0x111d30);
+      this.skyMat.uniforms.uHorizon.value.setHex(0x35485e);
+      this.skyMat.uniforms.uSunGlow.value.setHex(0x9b705f);
     } else if (mood === 'clear_noon') {
       this.skyMat.uniforms.uZenith.value.setHex(0x2f68b2);
       this.skyMat.uniforms.uHorizon.value.setHex(0xb8cbe0);
@@ -181,10 +190,12 @@ export class TrackBuilder {
   }
 
   public setQuality(quality: 'high' | 'low'): void {
+    this.roadSlice?.setQuality(quality==='high');
     this.highDetailGroup.visible = quality === 'high';
   }
 
   public update(dt: number, countdown: number, racing: boolean, _camPos?: THREE.Vector3): void {
+    this.roadSlice?.update(_camPos);
     this.elapsedTime += dt;
     this.streetProps.update(this.elapsedTime);
 
@@ -204,6 +215,13 @@ export class TrackBuilder {
       }
     }
   }
+
+  public setRoadWetness(value: number): void {
+    this.roadWetness(value);
+    this.roadSlice?.setWetness(value);
+  }
+
+  public setRoadReflections(enabled: boolean): void { this.roadSlice?.setQuality(enabled); }
 
   public pulseCheckpoint(_index: number): void {
     // Grounded urban gantries have no glowing neon pulse
