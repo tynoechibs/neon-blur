@@ -8,9 +8,9 @@ This is a foundation upgrade, not a finished photorealistic game. It connects th
 
 `npm test` exercises input batching, clamping, stale-input timeout, replay rejection, bounded flooding, server substeps, disconnect/hot join, clock skew/jitter, import normalization, drift gating, and overpass collisions. These are simulation tests, not a substitute for a multi-browser soak test.
 
-The authoring environment could not download the locked npm dependencies. Local tests used cached TypeScript 5.9.3 and Three.js 0.184.0; the project lockfile and dependency ranges were left unchanged. CI installs the actual locked dependencies and runs tests, strict client/server typechecks, and the production build. Browser rendering, imported model direction/wheel pivots, and two-client latency behavior still require visual verification.
+Local validation now passes: full strict client/server typechecks, production build, standalone world-preview build and 19/19 regression tests. Tests cover mocked model attachment, lights/exhaust, duplicate-wheel visibility, per-racer paint isolation, late-load disposal, road-marking visibility, barrier profiles and reflection gating, alongside the multiplayer simulation checks.
 
-Local result: 16/16 regression tests passed, including mocked model attachment, preserved lights/exhaust, duplicate-wheel visibility, per-racer paint isolation and late-load disposal. Strict typechecking passed for the shared simulation, race engine, input buffer, bot controller and snapshot clock. Full client/server build validation remains blocked by missing locked packages; the added CI workflow has not been run here.
+The first GitHub Actions run failed before any job steps started; hosted CI remains unverified. The standalone Harbor world preview has been inspected in Chrome. Imported car direction/wheel pivots and live two-client latency behavior still require a separate playtest. See [world study 01](world-study-01.md) for the focused art pass.
 
 ## Manual acceptance gates
 

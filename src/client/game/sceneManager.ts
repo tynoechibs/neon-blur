@@ -31,6 +31,8 @@ export class SceneManager {
   private qualitySetting: GraphicsQuality = 'auto';
   private effectiveQuality: 'high' | 'low' = 'high';
   private lightingMood: LightingMood = 'golden_hour';
+  private duskEnv: THREE.WebGLRenderTarget | null = null;
+  private duskEnvLoading = false;
   private postProcessMode: PostProcessMode = DEFAULT_SETTINGS.postProcess;
   private shadowMode: ShadowQuality = DEFAULT_SETTINGS.shadows;
   private resolutionScale = DEFAULT_SETTINGS.resolutionScale;
@@ -263,14 +265,27 @@ export class SceneManager {
     this.lightingMood = mood;
     if (mood === 'overcast_dusk') {
       this.sunLight.color.setHex(0xefc49e);
-      this.sunLight.intensity = 2.25;
+      this.sunDir.set(0.58,0.12,0.67).normalize();
+      this.sunLight.intensity = 0.65;
       this.hemiLight.color.setHex(0x8ea4be);
       this.hemiLight.groundColor.setHex(0x282628);
-      this.hemiLight.intensity = 0.55;
-      this.scene.background = new THREE.Color(0x6b7888);
-      this.scene.fog = new THREE.FogExp2(0x6b7888, 0.0041);
-      this.scene.environmentIntensity = 0.78;
+      this.hemiLight.intensity = 0.65;
+      this.scene.background = new THREE.Color(0x35485e);
+      this.scene.fog = new THREE.FogExp2(0x35485e, 0.0037);
+      this.scene.environmentIntensity = 0.38;
+      if(this.duskEnv) this.scene.environment=this.duskEnv.texture;
+      else if(!this.duskEnvLoading) {
+        this.duskEnvLoading=true;
+        new RGBELoader().load('https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/shanghai_bund_1k.hdr', (texture) => {
+          const generator=new THREE.PMREMGenerator(this.renderer);
+          this.duskEnv=generator.fromEquirectangular(texture);
+          texture.dispose();generator.dispose();
+          if(this.lightingMood==='overcast_dusk')this.scene.environment=this.duskEnv.texture;
+        },undefined,()=>{ /* Procedural environment remains usable offline. */ });
+      }
     } else if (mood === 'clear_noon') {
+      this.sunDir.set(0.58,0.7,0.67).normalize();
+      if(this.envRT)this.scene.environment=this.envRT.texture;
       this.sunLight.color.setHex(0xffffff);
       this.sunLight.intensity = 3.5;
       this.hemiLight.color.setHex(0xe8f3ff);
@@ -280,6 +295,8 @@ export class SceneManager {
       this.scene.fog = new THREE.FogExp2(0xb8cbe0, 0.0026);
       this.scene.environmentIntensity = 1.15;
     } else {
+      this.sunDir.set(0.58,0.46,0.67).normalize();
+      if(this.envRT)this.scene.environment=this.envRT.texture;
       this.sunLight.color.setHex(0xfff8ee);
       this.sunLight.intensity = 3.2;
       this.hemiLight.color.setHex(0xddeeff);
@@ -559,6 +576,7 @@ export class SceneManager {
     window.removeEventListener('resize', this.handleResize);
     this.composer.dispose();
     this.envRT?.dispose();
+    this.duskEnv?.dispose();
     this.renderer.dispose();
   }
 }

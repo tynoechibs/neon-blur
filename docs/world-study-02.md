@@ -1,0 +1,9 @@
+# Harbor city study 02
+
+The second world pass dresses Harbor's first 220m. Three tree forms replace the old solid crowns throughout the tracks: tapering branching wood, layered alpha-cut leaf twigs, varied scale/rotation and gentle world-phased wind. Matching depth materials keep their animated shadows aligned. Placement avoids tunnels, raised decks and nearby road sections.
+
+Harbor gains sixteen street frontages with worn masonry, recessed windows, independently occupied upper floors, named shops, awnings and occasional closed shutters. Benches, litter bins, bollards, parked bikes, hydrants, rooftop ventilation, containers and drums add street-scale detail. Static props and trees use instancing; twelve simple pedestrians and rooftop steam provide cosmetic movement behind the barriers. No collisions, racing rules or multiplayer state change.
+
+Open `/world-preview.html`, or build and open `dist/world-preview-standalone.html`. The City camera looks along the pavement; use the distance slider around 75m for a close canopy view. City motion freezes vegetation, walkers and steam for comparison. Dusk/golden-hour comparisons also change occupied-window and shop-sign emission. Low detail hides pedestrians and steam.
+
+Validation: 21 regression tests pass, including circuit clearance and bounded pedestrian paths, finite animated matrices, frozen motion and batched static props. Full client/server typechecks and production build pass. The standalone preview was inspected in Chrome in Driving and City views. This remains procedural browser art, not scanned foliage or a finished photoreal environment; shops and pedestrians are simplified, and storefront dressing is limited to this Harbor section. No new third-party assets were introduced in this pass. Reflections still add an extra scene render; check the preview on target hardware.

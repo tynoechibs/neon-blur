@@ -5,6 +5,8 @@ import { buildUrbanBuildings } from './city/buildingGenerator.js';
 import { buildStreetProps, StreetPropsHandle } from './city/streetProps.js';
 import { UrbanMaterialLibrary } from './materials.js';
 import { buildRealisticRoadway } from './road/asphaltGenerator.js';
+import { RoadSlice } from './world/roadSlice.js';
+import { LivedCity } from './city/livedCity.js';
 
 interface DestructibleCone {
   mesh: THREE.Mesh;
@@ -34,12 +36,19 @@ export class TrackBuilder {
   private cones: DestructibleCone[] = [];
   private streetProps: StreetPropsHandle;
   private elapsedTime = 0;
+  private roadSlice: RoadSlice | null = null;
+  private roadWetness!: (value: number) => void;
+  private cityWindows!: (dusk: boolean) => void;
+  private livedCity: LivedCity | null = null;
+  private cityMotion = true;
+  private cityTime = 0;
 
   constructor(track: NeonTrack) {
     this.buildDaylightSkyAndGround();
 
     // 1. Photorealistic worn asphalt, markings, braking skids & weathered concrete curbs
     const road = buildRealisticRoadway(track, this.mats.curbWeathered);
+    this.roadWetness=road.setWetness;
     this.group.add(road.roadMesh, road.markingsMesh, road.curbMesh, road.deckMesh);
     if (road.brakingSkidsMesh) this.group.add(road.brakingSkidsMesh);
 
@@ -59,21 +68,34 @@ export class TrackBuilder {
 
     // 6. Modular urban buildings (glass curtain, brutalist precast, industrial brick + rooftop clutter)
     const city = buildUrbanBuildings(track, this.mats);
+    this.cityWindows = city.setDusk;
     this.group.add(city.coreGroup);
     this.highDetailGroup.add(city.detailGroup);
+    if (track.id === 'harbor_expressway') {
+      this.livedCity = new LivedCity(track);
+      this.group.add(this.livedCity.coreGroup);
+      this.highDetailGroup.add(this.livedCity.detailGroup);
+    }
 
     // 7. Client-side destructible apex traffic cones (scatter physically on impact!)
     this.buildDestructibleCones(track);
 
     this.group.add(this.highDetailGroup);
+    if(track.id==='harbor_expressway') {
+      this.roadSlice=new RoadSlice(track);
+      this.group.add(this.roadSlice.group);
+    }
   }
 
   public setLightingMood(mood: LightingMood): void {
+    this.cityWindows(mood === 'overcast_dusk');
+    this.livedCity?.setDusk(mood === 'overcast_dusk');
+    this.roadSlice?.setMood(mood==='overcast_dusk');
     if (!this.skyMat) return;
     if (mood === 'overcast_dusk') {
-      this.skyMat.uniforms.uZenith.value.setHex(0x2c3b4f);
-      this.skyMat.uniforms.uHorizon.value.setHex(0x6b7888);
-      this.skyMat.uniforms.uSunGlow.value.setHex(0xe89a64);
+      this.skyMat.uniforms.uZenith.value.setHex(0x111d30);
+      this.skyMat.uniforms.uHorizon.value.setHex(0x35485e);
+      this.skyMat.uniforms.uSunGlow.value.setHex(0x9b705f);
     } else if (mood === 'clear_noon') {
       this.skyMat.uniforms.uZenith.value.setHex(0x2f68b2);
       this.skyMat.uniforms.uHorizon.value.setHex(0xb8cbe0);
@@ -181,12 +203,16 @@ export class TrackBuilder {
   }
 
   public setQuality(quality: 'high' | 'low'): void {
+    this.roadSlice?.setQuality(quality==='high');
     this.highDetailGroup.visible = quality === 'high';
   }
 
   public update(dt: number, countdown: number, racing: boolean, _camPos?: THREE.Vector3): void {
+    this.roadSlice?.update(_camPos);
     this.elapsedTime += dt;
-    this.streetProps.update(this.elapsedTime);
+    if (this.cityMotion) this.cityTime += dt;
+    this.streetProps.update(this.cityTime);
+    this.livedCity?.update(dt);
 
     // Functional motorsport gantry start lights (red -> green)
     for (let i = 0; i < this.startLights.length; i++) {
@@ -203,6 +229,19 @@ export class TrackBuilder {
         mat.emissiveIntensity = 0.0;
       }
     }
+  }
+
+  public setRoadWetness(value: number): void {
+    this.roadWetness(value);
+    this.roadSlice?.setWetness(value);
+  }
+
+  public setRoadReflections(enabled: boolean): void { this.roadSlice?.setQuality(enabled); }
+
+  public setCityMotion(enabled: boolean): void {
+    this.cityMotion = enabled;
+    this.streetProps.setMotion(enabled);
+    this.livedCity?.setMotion(enabled);
   }
 
   public pulseCheckpoint(_index: number): void {

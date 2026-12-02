@@ -1,11 +1,14 @@
 import * as THREE from 'three';
 import { NeonTrack } from '../../../shared/track.js';
 import { UrbanMaterialLibrary } from '../materials.js';
+import { createJerseyBarrier, createWBeam } from '../world/barrierGeometry.js';
+import { NaturalTrees } from './naturalTrees.js';
 
 export interface StreetPropsHandle {
   coreGroup: THREE.Group;
   detailGroup: THREE.Group;
   update: (timeSec: number) => void;
+  setMotion: (enabled: boolean) => void;
 }
 
 /**
@@ -16,7 +19,7 @@ export interface StreetPropsHandle {
  * - Galvanized cobra-head street lamps (no glowing halo sprites or neon tubes)
  * - Cycling traffic signals at trackside junctions
  * - Black-on-yellow reflective turn-warning chevron signs on posts at sharp hairpins
- * - Low-poly urban trees along sidewalks
+ * - Branching urban trees with layered leaf twigs and wind animation
  */
 export function buildStreetProps(
   track: NeonTrack,
@@ -37,8 +40,8 @@ export function buildStreetProps(
   const lampHeadMatrices: THREE.Matrix4[] = [];
   const chevronSignMatrices: THREE.Matrix4[] = [];
   const chevronPostMatrices: THREE.Matrix4[] = [];
-  const trunkMatrices: THREE.Matrix4[] = [];
-  const crownMatrices: THREE.Matrix4[] = [];
+  const trees = new NaturalTrees(track);
+  coreGroup.add(trees.group);
 
   // 1. Concrete jersey barriers on straights & steel W-beam guardrails on corners
   const barrierStep = 4.5;
@@ -128,36 +131,6 @@ export function buildStreetProps(
     lampHeadMatrices.push(dummy.matrix.clone());
   }
 
-  // 4. Urban trees along sidewalks where track is near street level
-  let treeSeed = 77123;
-  const rand = () => {
-    treeSeed = (treeSeed * 16807) % 2147483647;
-    return (treeSeed - 1) / 2147483646;
-  };
-  for (let s = 30; s < track.length; s += 26) {
-    const f = track.sampleAtS(s);
-    if (f.y > 2.0) continue;
-    if (s > track.tunnelStartS - 15 && s < track.tunnelEndS + 15) continue;
-    for (const side of [-1, 1]) {
-      if (rand() < 0.45) continue;
-      const tOff = hw + 5.2 + rand() * 4.0;
-      const tx = f.x + f.rx * side * tOff;
-      const tz = f.z + f.rz * side * tOff;
-      const scale = 0.85 + rand() * 0.5;
-
-      dummy.position.set(tx, f.y + 2.2 * scale, tz);
-      dummy.rotation.set(0, rand() * Math.PI * 2, 0);
-      dummy.scale.set(scale, scale, scale);
-      dummy.updateMatrix();
-      trunkMatrices.push(dummy.matrix.clone());
-
-      dummy.position.set(tx, f.y + 5.4 * scale, tz);
-      dummy.scale.set(scale * 1.15, scale * 1.35, scale * 1.15);
-      dummy.updateMatrix();
-      crownMatrices.push(dummy.matrix.clone());
-    }
-  }
-
   // 5. Functional Traffic Signals at 4 trackside junctions
   const redMats: THREE.MeshStandardMaterial[] = [];
   const amberMats: THREE.MeshStandardMaterial[] = [];
@@ -227,11 +200,11 @@ export function buildStreetProps(
   };
 
   // Jersey barrier geometry (sloped concrete profile)
-  const jerseyGeo = new THREE.BoxGeometry(0.75, 1.12, barrierStep + 0.15);
+  const jerseyGeo = createJerseyBarrier(barrierStep - 0.07);
   addInst(jerseyGeo, mats.concrete, jerseyMatrices, coreGroup, true, true);
 
   // Steel W-beam guardrail + I-posts
-  const railBeamGeo = new THREE.BoxGeometry(0.16, 0.36, barrierStep + 0.25);
+  const railBeamGeo = createWBeam(barrierStep + 0.18);
   const railPostGeo = new THREE.BoxGeometry(0.12, 0.96, 0.12);
   addInst(railBeamGeo, mats.steelGuardrail, railBeamMatrices, coreGroup, true, true);
   addInst(railPostGeo, mats.darkSteel, railPostMatrices, coreGroup, true, true);
@@ -257,14 +230,12 @@ export function buildStreetProps(
   addInst(new THREE.BoxGeometry(1.15, 1.35, 0.08), chevSignMat, chevronSignMatrices, coreGroup, true, true);
   addInst(new THREE.CylinderGeometry(0.06, 0.06, 2.3, 6), mats.galvanizedPole, chevronPostMatrices, coreGroup, false, false);
 
-  // Urban trees
-  addInst(new THREE.CylinderGeometry(0.28, 0.42, 4.4, 7), mats.treeTrunk, trunkMatrices, detailGroup, true, true);
-  addInst(new THREE.DodecahedronGeometry(2.2, 1), mats.treeFoliage, crownMatrices, detailGroup, true, true);
-
   return {
     coreGroup,
     detailGroup,
+    setMotion: (enabled) => trees.setMotion(enabled),
     update(timeSec: number) {
+      trees.update(timeSec);
       const cycle = timeSec % 14;
       const isGreen = cycle < 8;
       const isAmber = cycle >= 8 && cycle < 10;

@@ -2,6 +2,7 @@ import './styles.css';
 import { RoomState } from '../shared/types.js';
 import { SoundEngine } from './audio/soundEngine.js';
 import { GameEngine } from './game/gameEngine.js';
+import { preloadCustomCarModels } from './game/modelLoader.js';
 import { recordRaceProgression } from './game/progression.js';
 import { loadSettings } from './game/settings.js';
 import { NetworkClient } from './net/networkClient.js';
@@ -14,6 +15,7 @@ const hudRoot = document.getElementById('hud-root')!;
 
 const sound = new SoundEngine();
 const initialSettings = loadSettings();
+preloadCustomCarModels();
 
 let currentRoom: RoomState | null = null;
 let engine!: GameEngine;

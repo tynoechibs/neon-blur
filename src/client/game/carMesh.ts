@@ -3,6 +3,8 @@ import { CarSkinSpec, getCarSkin } from '../../shared/skins.js';
 import { CarId, RacerState, SkinId } from '../../shared/types.js';
 import { disposeModelGeometry, loadCustomCarModel } from './modelLoader.js';
 import { createNitroFlameMaterial, createShieldRefractionMaterial } from './shaders.js';
+import { addPerformanceBrakes, bindVehicleWheels, mapVehicleMaterials, updateVehicleWheels, type VehicleWheel } from './vehicleRig.js';
+import { VehicleFinish, buildHeroAero } from './vehicleFinish.js';
 
 let cachedShadowTex: THREE.CanvasTexture | null = null;
 let cachedFlakeTex: THREE.CanvasTexture | null = null;
@@ -34,17 +36,17 @@ function getMicroFlakeRoughnessMap(): THREE.CanvasTexture {
   c.width = 256;
   c.height = 256;
   const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#383838';
+  ctx.fillStyle = '#ededed';
   ctx.fillRect(0, 0, 256, 256);
   for (let i = 0; i < 6500; i++) {
-    const v = 35 + Math.floor(Math.random() * 52);
+    const v = 198 + Math.floor(Math.random() * 54);
     ctx.fillStyle = `rgb(${v},${v},${v})`;
     ctx.fillRect(Math.random() * 256, Math.random() * 256, 1, 1);
   }
   cachedFlakeTex = new THREE.CanvasTexture(c);
   cachedFlakeTex.wrapS = THREE.RepeatWrapping;
   cachedFlakeTex.wrapT = THREE.RepeatWrapping;
-  cachedFlakeTex.repeat.set(4, 4);
+  cachedFlakeTex.repeat.set(48, 48);
   return cachedFlakeTex;
 }
 
@@ -172,12 +174,22 @@ export class CarVisual {
   private racerName: string;
 
   private wheelSpin = 0;
+  private brakeHeat = 0;
   private backfireTimer = 0;
   private disposed = false;
   private proceduralBody: THREE.Object3D[] = [];
+  private proceduralHeadlights: THREE.Object3D[] = [];
+  private proceduralBrakeBar: THREE.Object3D | null = null;
   private proceduralWheelRoots: THREE.Object3D[] = [];
   private customHasWheels = false;
-  private customWheels: { wheel: THREE.Object3D; pivot: THREE.Group; front: boolean; radius: number }[] = [];
+  private customWheels: VehicleWheel[] = [];
+  private readonly finish = new VehicleFinish();
+  private aero: THREE.Group | null = null;
+  private aeroEnabled = true;
+  private readonly runningGear = new THREE.Group();
+  private grimeManual = false;
+  private highQuality = true;
+  public modelStatus: 'loading' | 'ready' | 'fallback' = 'loading';
 
   constructor(carId: CarId, skinId: SkinId, racerName: string, isLocalPlayer: boolean) {
     this.carId = carId;
@@ -190,13 +202,17 @@ export class CarVisual {
     // Production automotive clearcoat metallic paint
     this.bodyMat = new THREE.MeshPhysicalMaterial({
       color: new THREE.Color(this.skin.bodyColor),
-      metalness: 0.88,
-      roughness: 0.22,
+      metalness: this.skin.metalness,
+      roughness: this.skin.roughness,
       roughnessMap: getMicroFlakeRoughnessMap(),
       clearcoat: 1.0,
-      clearcoatRoughness: 0.08,
+      clearcoatRoughness: 0.045,
       envMapIntensity: 1.3,
     });
+    this.finish.configure(this.bodyMat);
+    this.finish.carbonHood.value = this.skin.carbonHood ? 1 : 0;
+    this.finish.stripe.value = this.skin.liveryStyle === 'subtle_stripe' ? 1 : 0;
+    this.finish.stripeColor.value.set(this.skin.stripeColor);
 
     // Molded red taillight lens with subtle emissive glow (#CC1100) that triples on braking
     this.brakeLightMat = new THREE.MeshStandardMaterial({
@@ -210,6 +226,7 @@ export class CarVisual {
     this.flameShaderMat = createNitroFlameMaterial();
 
     this.root.add(this.chassisGroup);
+    this.root.add(this.runningGear);
 
     this.buildSculptedChassis(carId);
     this.proceduralBody = [...this.chassisGroup.children];
@@ -235,6 +252,21 @@ export class CarVisual {
 
   public triggerBackfire(): void {
     this.backfireTimer = 0.11;
+  }
+
+  public setPaint(color: string): void { this.bodyMat.color.set(color); }
+  public setLivery(style: 'clean' | 'stripe' | 'carbon'): void {
+    this.finish.carbonHood.value = style === 'carbon' ? 1 : 0;
+    this.finish.stripe.value = style === 'stripe' ? 1 : 0;
+  }
+  public setGrime(value: number): void { this.grimeManual = true; this.finish.grime.value = THREE.MathUtils.clamp(value, 0, 1); }
+  public setAeroEnabled(enabled: boolean): void { this.aeroEnabled = enabled; if (this.aero) this.aero.visible = enabled; }
+  public getModelInfo(): { status: string; wheels: number; triangles: number } {
+    let triangles = 0;
+    this.root.traverseVisible(object => {
+      if (object instanceof THREE.Mesh && object.visible) triangles += (object.geometry.index?.count ?? object.geometry.getAttribute('position')?.count ?? 0) / 3;
+    });
+    return { status: this.modelStatus, wheels: this.customWheels.length, triangles: Math.round(triangles) };
   }
 
   /** Pushes body mesh vertices inward around a world-space impact point (Shunt/heavy collision) */
@@ -587,22 +619,35 @@ export class CarVisual {
       const reflector = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.09, 0.08), reflectorMat);
       reflector.position.set(sx, 0.6, 2.25);
       this.chassisGroup.add(reflector);
+      this.proceduralHeadlights.push(reflector);
 
       const lens = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.12, 0.05), lensMat);
       lens.position.set(sx, 0.6, 2.31);
       this.chassisGroup.add(lens);
+      this.proceduralHeadlights.push(lens);
 
       const cone = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 13), coneMat);
       cone.rotation.x = -Math.PI / 2;
       cone.position.set(sx * 1.1, 0.08, 8.8);
       this.root.add(cone);
       this.headlightCones.push(cone);
+      if (this.isLocalPlayer) {
+        const light = new THREE.SpotLight(0xe5efff, 22, 32, 0.34, 0.5, 2);
+        light.position.set(sx, 0.62, 2.1); light.target.position.set(sx, 0.05, 20);
+        // Only the local hero gets surface-lighting headlights; no extra shadow maps.
+        this.root.add(light, light.target); this.headSpotLights.push(light);
+      }
     }
 
     // Molded red taillight lenses (-Z rear)
     const brakeBar = new THREE.Mesh(new THREE.BoxGeometry(1.88, 0.12, 0.1), this.brakeLightMat);
     brakeBar.position.set(0, 0.74, -2.35);
     this.chassisGroup.add(brakeBar);
+    this.proceduralBrakeBar = brakeBar;
+    if (this.isLocalPlayer) {
+      this.brakePointLight = new THREE.PointLight(0xff200b, 0, 3.5, 2);
+      this.brakePointLight.position.set(0, 0.45, -2.35); this.root.add(this.brakePointLight);
+    }
 
     // Ambient Occlusion contact grounding shadow decal at y = 0.02 above road
     const shadow = new THREE.Mesh(
@@ -683,6 +728,7 @@ export class CarVisual {
   }
 
   public setQuality(quality: 'high' | 'low'): void {
+    this.highQuality = quality === 'high';
     for (const cone of this.headlightCones) {
       cone.visible = quality === 'high';
     }
@@ -693,40 +739,73 @@ export class CarVisual {
 
   private tryAttachCustomGlb(carId: CarId): void {
     void loadCustomCarModel(carId).then((model) => {
-      if (!model) return;
+      if (!model) { this.modelStatus = 'fallback'; return; }
       const { group: glbGroup, spec } = model;
-      if (this.disposed) { disposeModelGeometry(glbGroup); return; }
+      if (this.disposed) {
+        disposeModelGeometry(glbGroup);
+        return;
+      }
+
+      let matchedNativeBrake = false;
+      const sourceMaterials = new Set<THREE.Material>();
+      const glass = new THREE.MeshPhysicalMaterial({ color: 0x53636d, metalness: 0.12, roughness: 0.07,
+        clearcoat: 1, clearcoatRoughness: 0.025, transparent: true, opacity: 0.46, depthWrite: false, envMapIntensity: 1.4 });
+      const alloy = new THREE.MeshStandardMaterial({ color: 0x9da4ad, metalness: 0.95, roughness: 0.24 });
+      const rubber = new THREE.MeshStandardMaterial({ color: 0x17191b, roughness: 0.94, metalness: 0 });
+      const headlamp = new THREE.MeshStandardMaterial({ color: 0xcdd9dd, emissive: 0xe5f3ff, emissiveIntensity: 1.4, roughness: 0.15 });
+
       glbGroup.traverse((obj) => {
         if ((obj as THREE.Mesh).isMesh) {
           const mesh = obj as THREE.Mesh;
           mesh.castShadow = true;
           mesh.receiveShadow = true;
-          if (spec.paintMeshes?.includes(mesh.name)) {
-            for (const mat of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) mat.dispose();
-            mesh.material = this.bodyMat;
-          } else if (spec.brakeMeshes?.includes(mesh.name)) {
-            for (const mat of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) mat.dispose();
-            mesh.material = this.brakeLightMat;
+
+          const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          mats.forEach(material => sourceMaterials.add(material));
+          mapVehicleMaterials(mesh, spec.paintMeshes, spec.paintMaterials, this.bodyMat);
+          matchedNativeBrake = mapVehicleMaterials(mesh, spec.brakeMeshes, spec.brakeMaterials, this.brakeLightMat) || matchedNativeBrake;
+          mapVehicleMaterials(mesh, spec.glassMeshes, undefined, glass);
+          mapVehicleMaterials(mesh, spec.rimMeshes, undefined, alloy);
+          mapVehicleMaterials(mesh, spec.rubberMeshes, undefined, rubber);
+          mapVehicleMaterials(mesh, spec.headlightMeshes, undefined, headlamp);
+          {
+            // Avoid an extra transmission render pass for every car.
+            for (const mat of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+              const phys = mat as THREE.MeshPhysicalMaterial;
+              if (typeof phys.transmission === 'number' && phys.transmission > 0) {
+                phys.transmission = 0;
+                phys.transparent = true;
+                phys.opacity = Math.min(phys.opacity ?? 1, 0.58);
+                phys.roughness = Math.min(phys.roughness ?? 0.1, 0.08);
+                phys.needsUpdate = true;
+              }
+            }
           }
         }
       });
+      const used = new Set<THREE.Material>();
+      glbGroup.traverse(obj => { if (obj instanceof THREE.Mesh) (Array.isArray(obj.material) ? obj.material : [obj.material]).forEach(mat => used.add(mat)); });
+      for (const material of [...sourceMaterials, glass, alloy, rubber, headlamp]) if (!used.has(material)) material.dispose();
 
-      // Keep functional lights and exhaust; hide only the generated body.
+      // Keep functional cones, exhaust & shield; hide procedural body/headlights (and brake bar if native taillights bound)
       for (const child of this.proceduralBody) child.visible = false;
+      for (const hl of this.proceduralHeadlights) hl.visible = false;
+      if (this.proceduralBrakeBar && matchedNativeBrake) {
+        this.proceduralBrakeBar.visible = false;
+      }
+
       this.customHasWheels = spec.includesWheels ?? false;
       for (const root of this.proceduralWheelRoots) root.visible = !this.customHasWheels;
-      for (const definition of spec.wheels ?? []) {
-        const wheel = glbGroup.getObjectByName(definition.name);
-        if (!wheel?.parent) continue;
-        const parent = wheel.parent;
-        const pivot = new THREE.Group();
-        pivot.position.copy(wheel.position);
-        wheel.position.set(0, 0, 0);
-        parent.add(pivot);
-        pivot.add(wheel);
-        this.customWheels.push({ wheel, pivot, front: definition.front, radius: definition.radius ?? 0.34 });
-      }
+
+      this.runningGear.add(glbGroup);
+      this.customWheels = bindVehicleWheels(glbGroup, this.runningGear, spec.wheels ?? []);
+      if (carId === 'apex_gt' && this.customWheels.length) this.rotorMats.push(addPerformanceBrakes(this.customWheels, this.skin.caliperColor));
       this.chassisGroup.add(glbGroup);
+      if (carId === 'apex_gt') {
+        this.aero = buildHeroAero(this.skin.stripeColor); this.aero.visible = this.aeroEnabled;
+        this.chassisGroup.add(this.aero);
+      }
+      this.modelStatus = 'ready';
     });
   }
 
@@ -746,6 +825,8 @@ export class CarVisual {
     this.root.rotation.x += (-roadPitch - this.root.rotation.x) * Math.min(1, dt * 12);
 
     const wrecked = state.wreckTimer > 0;
+    for (const light of this.headSpotLights) light.visible = !wrecked && this.highQuality;
+    for (const cone of this.headlightCones) cone.visible = !wrecked && this.highQuality;
     this.chassisGroup.visible = !wrecked;
     for (const w of this.wheelMeshes) w.visible = !wrecked;
     for (const root of this.proceduralWheelRoots) root.visible = !wrecked && !this.customHasWheels;
@@ -758,8 +839,15 @@ export class CarVisual {
 
     this.chassisGroup.rotation.order = 'YXZ';
     this.chassisGroup.rotation.y = state.driftAngle;
-    this.chassisGroup.rotation.x = state.bodyPitch;
-    this.chassisGroup.rotation.z = -state.bodyRoll;
+    const response = 1 - Math.exp(-dt * 11);
+    this.chassisGroup.rotation.x += (THREE.MathUtils.clamp(state.bodyPitch, -0.12, 0.12) - this.chassisGroup.rotation.x) * response;
+    this.chassisGroup.rotation.z += (THREE.MathUtils.clamp(-state.bodyRoll, -0.12, 0.12) - this.chassisGroup.rotation.z) * response;
+    this.chassisGroup.position.y += ((state.airborne ? 0 : -0.015 * Math.abs(state.bodyRoll) / 0.12) - this.chassisGroup.position.y) * response;
+    this.runningGear.rotation.y = state.driftAngle;
+    this.runningGear.visible = this.chassisGroup.visible;
+    if (!this.grimeManual && !state.airborne && !wrecked) this.finish.grime.value = Math.min(0.65, this.finish.grime.value + Math.abs(state.speed) * dt / 26000);
+    this.root.updateMatrixWorld(true);
+    this.finish.inverseChassis.value.copy(this.chassisGroup.matrixWorld).invert();
 
     const wheelSteer = state.steerAngle * 0.44;
     for (const p of this.frontWheelPivots) {
@@ -769,10 +857,7 @@ export class CarVisual {
     for (const w of this.wheelMeshes) {
       w.rotation.x = this.wheelSpin;
     }
-    for (const { wheel, pivot, front, radius } of this.customWheels) {
-      pivot.rotation.y = front ? wheelSteer : 0;
-      wheel.rotateX(-state.speed * dt / Math.max(0.1, radius));
-    }
+    updateVehicleWheels(this.customWheels, state.speed, wheelSteer, dt);
 
     // Functional brake lights: subtle #CC1100 idle glow -> triples on braking + dynamic PointLight
     const brakingHard = state.braking || state.drifting;
@@ -782,8 +867,9 @@ export class CarVisual {
     }
 
     const hotBrakes = state.braking && Math.abs(state.speed) > 18;
+    this.brakeHeat = THREE.MathUtils.clamp(this.brakeHeat + dt * (hotBrakes ? 0.14 : -0.10), 0, 1);
     for (const rm of this.rotorMats) {
-      rm.emissiveIntensity = hotBrakes ? 1.1 : 0.0;
+      rm.emissiveIntensity = Math.max(0, this.brakeHeat - 0.45) * 0.7;
     }
 
     // Supersonic blue-orange Nitro / exhaust backfire flame jets

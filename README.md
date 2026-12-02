@@ -15,6 +15,8 @@ See [asset setup](public/assets/models/README.md), [credits](public/credits.html
 
 ## Quick Start (One Command)
 
+For the first Harbor surface/lighting study, open `/world-preview.html` after starting the server, or open `dist/world-preview-standalone.html` directly after building. Use the camera, weather and reflection controls to compare the road. See [world study 01](docs/world-study-01.md).
+
 ```bash
 npm install
 npm run build
