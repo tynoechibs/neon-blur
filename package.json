@@ -15,7 +15,8 @@
     "build:client": "vite build",
     "build:server": "tsc -p tsconfig.server.json",
     "build:world-preview": "node scripts/build-world-preview.mjs",
-    "build": "npm run typecheck && npm run build:client && npm run build:server && npm run build:world-preview",
+    "build:car-preview": "node scripts/build-car-preview.mjs",
+    "build": "npm run typecheck && npm run build:client && npm run build:server && npm run build:world-preview && npm run build:car-preview",
     "start": "node dist-server/server/index.js"
   },
   "engines": {

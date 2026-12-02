@@ -24,6 +24,10 @@ export interface CarModelSpec {
   paintMaterials?: string[];
   brakeMeshes?: string[];
   brakeMaterials?: string[];
+  glassMeshes?: string[];
+  rimMeshes?: string[];
+  rubberMeshes?: string[];
+  headlightMeshes?: string[];
   author?: string;
   source?: string;
   license?: string;
@@ -40,8 +44,13 @@ let gltfLoader: GLTFLoader | null = null;
 
 function getLoader(): GLTFLoader {
   if (gltfLoader) return gltfLoader;
-  const draco = new DRACOLoader();
+  const embedded = (globalThis as typeof globalThis & { __NEON_DRACO_JS__?: string }).__NEON_DRACO_JS__;
+  const manager = new THREE.LoadingManager();
+  if (embedded) manager.setURLModifier(url => url.endsWith('draco_decoder.js') ? 'data:text/javascript;base64,' + btoa(embedded) : url);
+  const draco = new DRACOLoader(manager);
   draco.setDecoderPath('/assets/draco/');
+  // Inline builds supply a JS decoder source; normal game builds use local WASM.
+  if (embedded) draco.setDecoderConfig({ type: 'js' });
   gltfLoader = new GLTFLoader();
   gltfLoader.setDRACOLoader(draco);
   return gltfLoader;
@@ -49,6 +58,8 @@ function getLoader(): GLTFLoader {
 
 function getAvailableModels(): Promise<CarModelSpec[]> {
   if (manifestPromise) return manifestPromise;
+  const embedded = (globalThis as typeof globalThis & { __NEON_CAR_MODELS__?: CarModelSpec[] }).__NEON_CAR_MODELS__;
+  if (embedded) return manifestPromise = Promise.resolve(embedded);
   manifestPromise = fetch('/assets/models/manifest.json')
     .then((r) => (r.ok ? r.json() : { models: [] }))
     .then((data: { models?: (CarId | CarModelSpec)[] }) =>

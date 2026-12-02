@@ -6,19 +6,59 @@
       "yawDegrees": 180,
       "length": 4.65,
       "includesWheels": true,
-      "paintMeshes": ["body"],
-      "paintMaterials": ["Body_Color"],
-      "brakeMeshes": ["lights_red", "brakes"],
-      "brakeMaterials": ["Taillight_Glass"],
+      "paintMeshes": [
+        "body"
+      ],
+      "paintMaterials": [
+        "Body_Color"
+      ],
+      "brakeMeshes": [
+        "lights_red",
+        "brakes"
+      ],
+      "brakeMaterials": [
+        "Taillight_Glass"
+      ],
       "wheels": [
-        { "name": "wheel_fl", "front": true },
-        { "name": "wheel_fr", "front": true },
-        { "name": "wheel_rl", "front": false },
-        { "name": "wheel_rr", "front": false }
+        {
+          "name": "wheel_fl",
+          "front": true
+        },
+        {
+          "name": "wheel_fr",
+          "front": true
+        },
+        {
+          "name": "wheel_rl",
+          "front": false
+        },
+        {
+          "name": "wheel_rr",
+          "front": false
+        }
       ],
       "author": "vicent091036",
       "source": "https://sketchfab.com/models/57bf6cc56931426e87494f554df1dab6",
-      "license": "CC-BY-4.0"
+      "license": "CC-BY-4.0",
+      "glassMeshes": [
+        "glass"
+      ],
+      "rimMeshes": [
+        "rim_fl",
+        "rim_fr",
+        "rim_rl",
+        "rim_rr"
+      ],
+      "rubberMeshes": [
+        "tire",
+        "tire_1",
+        "tire_2",
+        "tire_3"
+      ],
+      "headlightMeshes": [
+        "lights",
+        "leds"
+      ]
     },
     {
       "id": "vulcan_v8",
@@ -26,8 +66,12 @@
       "yawDegrees": 0,
       "length": 4.72,
       "includesWheels": true,
-      "paintMaterials": ["E34_CAR_PAINT"],
-      "brakeMaterials": ["zadLights"],
+      "paintMaterials": [
+        "E34_CAR_PAINT"
+      ],
+      "brakeMaterials": [
+        "zadLights"
+      ],
       "author": "temich",
       "source": "https://sketchfab.com/3d-models/bmw-m5-e34-10a95624ce5046f5805bd9d17256e033",
       "license": "CC-BY-NC-4.0"
@@ -38,8 +82,12 @@
       "yawDegrees": 0,
       "length": 4.55,
       "includesWheels": true,
-      "paintMaterials": ["paint"],
-      "brakeMaterials": ["lights"],
+      "paintMaterials": [
+        "paint"
+      ],
+      "brakeMaterials": [
+        "lights"
+      ],
       "author": "Karol Miklas",
       "source": "https://sketchfab.com/3d-models/free-porsche-911-carrera-4s-d01b254483794de3819786d93e0e1ebf",
       "license": "CC-BY-4.0"
@@ -50,13 +98,38 @@
       "yawDegrees": 0,
       "length": 4.7,
       "includesWheels": true,
-      "paintMaterials": ["Paint 1 Carmine", "Paint 2 Carmine"],
-      "brakeMaterials": ["Brakelight"],
+      "paintMaterials": [
+        "Paint 1 Carmine",
+        "Paint 2 Carmine"
+      ],
+      "brakeMaterials": [
+        "Brakelight"
+      ],
       "wheels": [
-        { "name": "WheelFrontL", "front": true, "steerAxis": "z", "resetRotation": true },
-        { "name": "WheelFrontR", "front": true, "steerAxis": "z", "resetRotation": true },
-        { "name": "WheelRearL", "front": false, "steerAxis": "z", "resetRotation": true },
-        { "name": "WheelRearR", "front": false, "steerAxis": "z", "resetRotation": true }
+        {
+          "name": "WheelFrontL",
+          "front": true,
+          "steerAxis": "z",
+          "resetRotation": true
+        },
+        {
+          "name": "WheelFrontR",
+          "front": true,
+          "steerAxis": "z",
+          "resetRotation": true
+        },
+        {
+          "name": "WheelRearL",
+          "front": false,
+          "steerAxis": "z",
+          "resetRotation": true
+        },
+        {
+          "name": "WheelRearR",
+          "front": false,
+          "steerAxis": "z",
+          "resetRotation": true
+        }
       ],
       "author": "Eric Chadwick (Darmstadt Graphics Group GmbH / Khronos Group)",
       "source": "https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CarConcept",

@@ -529,6 +529,7 @@ export class MenuManager {
 
           <div class="home-actions">
             <a href="/world-preview.html" class="btn btn-ghost">WORLD PREVIEW</a>
+            <a href="/car-preview.html" class="btn btn-ghost">HERO GARAGE</a>
             <button id="btn-quickplay" class="btn btn-primary">⚡ QUICK PLAY</button>
             <button id="btn-create" class="btn btn-ghost">CREATE ROOM</button>
             <div class="join-group">

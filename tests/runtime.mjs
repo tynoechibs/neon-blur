@@ -14,6 +14,7 @@ import { createJerseyBarrier, createWBeam } from '../src/client/game/world/barri
 import { RoadSlice } from '../src/client/game/world/roadSlice.js';
 import { treePlacements, pedestrianPose } from '../src/client/game/city/cityLayout.js';
 import { LivedCity } from '../src/client/game/city/livedCity.js';
+import { bindVehicleWheels, updateVehicleWheels, mapVehicleMaterials, addPerformanceBrakes } from '../src/client/game/vehicleRig.js';
 
 const command = (seq, extra = {}) => ({ seq, throttle: 1, brake: 0, steer: 0, drift: false, ...extra });
 
@@ -199,6 +200,7 @@ test('custom models retain effects, hide duplicate wheels and isolate rival pain
     body.name = 'body';
     const wheel = new THREE.Group();
     wheel.name = 'wheel_fl';
+    wheel.add(new THREE.Mesh(new THREE.SphereGeometry(0.34, 8, 6)));
     scene.add(body, wheel);
     return { scene };
   };
@@ -213,6 +215,16 @@ test('custom models retain effects, hide duplicate wheels and isolate rival pain
     assert.ok(a.flameMeshes.every((flame) => flame.parent === a.chassisGroup));
     assert.ok(a.chassisGroup.children.some((mesh) => mesh.material === a.brakeLightMat));
     assert.equal(a.customWheels.length, 1);
+    const racer = engineWithPlayers().racers.get('a');
+    racer.bodyPitch = 0.12; racer.bodyRoll = 0.12; racer.speed = 30;
+    const hubY = a.customWheels[0].pivot.position.y;
+    a.updateFromState(racer, 0, 0, 0, 0, 0, 0.1, 1);
+    assert.equal(a.customWheels[0].pivot.position.y, hubY, 'body lean must not lift the wheel hub');
+    assert.ok(a.proceduralWheelRoots.every(root => !root.visible));
+    a.setQuality('low'); a.updateFromState(racer, 0, 0, 0, 0, 0, 0.1, 1.1);
+    assert.ok(a.headSpotLights.every(light => !light.visible));
+    racer.wreckTimer = 2; a.updateFromState(racer, 0, 0, 0, 0, 0, 0.1, 1.2);
+    assert.equal(a.runningGear.visible, false);
     const paintA = a.chassisGroup.getObjectByName('body').material;
     const paintB = b.chassisGroup.getObjectByName('body').material;
     assert.notEqual(paintA, paintB);
@@ -266,4 +278,36 @@ test('road reflections turn off for dry weather, daylight and low quality',()=>{
   slice.setQuality(false);slice.update();assert.equal(slice.reflector.visible,false);
   slice.setQuality(true);slice.setWetness(0);slice.update();assert.equal(slice.reflector.visible,false);
   slice.setWetness(1);slice.setMood(false);slice.update();assert.equal(slice.reflector.visible,false);
+});
+
+test('imported wheel pivots retain bind geometry across nested DCC rotations and game transforms', () => {
+  const root = new THREE.Group(); root.position.set(24, 3, -70); root.rotation.y = 1.2;
+  const source = new THREE.Group(), dcc = new THREE.Group(); source.scale.setScalar(1.3);
+  source.rotation.y = Math.PI; dcc.rotation.x = -Math.PI / 2; source.add(dcc); root.add(source);
+  const wheel = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.7, 0.7));
+  wheel.name = 'front'; wheel.position.set(0.9, 1.3, 0.35); dcc.add(wheel);
+  root.updateMatrixWorld(true);
+  const before = wheel.matrixWorld.clone(), center = new THREE.Box3().setFromObject(wheel).getCenter(new THREE.Vector3());
+  const rigs = bindVehicleWheels(source, root, [{ name: 'front', front: true }]);
+  root.updateMatrixWorld(true);
+  before.elements.forEach((value, i) => assert.ok(Math.abs(value - wheel.matrixWorld.elements[i]) < 1e-7));
+  assert.ok(new THREE.Box3().setFromObject(wheel).getCenter(new THREE.Vector3()).distanceTo(center) < 1e-7);
+  const rotor = addPerformanceBrakes(rigs, '#b81d18');
+  const caliper = rigs[0].pivot.children.find(obj => obj.isMesh);
+  const caliperRotation = caliper.quaternion.clone();
+  updateVehicleWheels(rigs, 20, 0.3, 0.01);
+  assert.equal(rigs[0].pivot.rotation.y, 0.3);
+  assert.ok(Math.abs(rigs[0].spin.rotation.x - 20 * 0.01 / rigs[0].radius) < 1e-8);
+  assert.ok(caliper.quaternion.equals(caliperRotation), 'calipers must steer with hubs but never spin with tyres');
+  assert.ok(rotor.isMeshStandardMaterial);
+});
+
+test('vehicle material mapping preserves unrelated slots and shared rival materials', () => {
+  const paint = new THREE.MeshStandardMaterial({ name: 'paint' }), glass = new THREE.MeshStandardMaterial({ name: 'glass' });
+  const replacement = new THREE.MeshPhysicalMaterial();
+  const a = new THREE.Mesh(new THREE.BoxGeometry(), [paint, glass]), b = new THREE.Mesh(a.geometry, [paint, glass]);
+  assert.equal(mapVehicleMaterials(a, [], ['paint'], replacement), true);
+  assert.equal(a.material[0], replacement); assert.equal(a.material[1], glass);
+  assert.equal(b.material[0], paint); assert.equal(b.material[1], glass);
+  assert.equal(mapVehicleMaterials(a, [], ['absent'], replacement), false);
 });
