@@ -12,8 +12,50 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { buildRealisticRoadway } from '../src/client/game/road/asphaltGenerator.js';
 import { createJerseyBarrier, createWBeam } from '../src/client/game/world/barrierGeometry.js';
 import { RoadSlice } from '../src/client/game/world/roadSlice.js';
+import { treePlacements, pedestrianPose } from '../src/client/game/city/cityLayout.js';
+import { LivedCity } from '../src/client/game/city/livedCity.js';
 
 const command = (seq, extra = {}) => ({ seq, throttle: 1, brake: 0, steer: 0, drift: false, ...extra });
+
+test('vegetation stays clear of the circuit and pedestrian paths remain on the pavement', () => {
+  const track = getTrack('harbor_expressway'), trees = treePlacements(track);
+  assert.ok(trees.length > 10);
+  assert.deepEqual(trees, treePlacements(track));
+  for (const tree of trees) {
+    assert.ok(Math.sqrt(track.projectPoint(tree.x, tree.z).distSq) >= track.halfWidth + 3.4);
+    assert.ok(tree.y <= 2);
+    assert.ok(tree.s <= track.tunnelStartS - 18 || tree.s >= track.tunnelEndS + 18);
+  }
+  for (let t = 0; t < 900; t += 3) for (let i = 0; i < 12; i++) {
+    const pose = pedestrianPose(t, i), frame = track.sampleAtS(pose.s);
+    assert.ok(pose.s >= 40 && pose.s <= 105);
+    const lat = Math.sign(pose.lat) * (track.halfWidth + Math.abs(pose.lat));
+    assert.ok(Math.sqrt(track.projectPoint(frame.x + frame.rx * lat, frame.z + frame.rz * lat).distSq) > track.halfWidth + 3);
+  }
+});
+
+test('city motion freezes cleanly and ambient actors keep finite instance transforms', () => {
+  const originalDocument = globalThis.document;
+  const context = new Proxy({}, { get: (_target, key) => key === 'createRadialGradient' || key === 'createLinearGradient'
+    ? () => ({ addColorStop() {} }) : () => {} });
+  globalThis.document = { createElement: () => ({ width: 0, height: 0, getContext: () => context }) };
+  try {
+    const city = new LivedCity(getTrack('harbor_expressway'));
+    const actors = city.detailGroup.children.filter(child => child.isInstancedMesh);
+    const before = actors.map(actor => [...actor.instanceMatrix.array]);
+    city.update(2);
+    assert.ok(actors.some((actor, i) => [...actor.instanceMatrix.array].some((v, j) => v !== before[i][j])));
+    for (const actor of actors) assert.ok([...actor.instanceMatrix.array].every(Number.isFinite));
+    city.setMotion(false);
+    const frozen = actors.map(actor => [...actor.instanceMatrix.array]);
+    city.update(30);
+    actors.forEach((actor, i) => assert.deepEqual([...actor.instanceMatrix.array], frozen[i]));
+    const sign = city.coreGroup.children.find(child => child.material?.emissiveMap);
+    city.setDusk(false); const day = sign.material.emissiveIntensity;
+    city.setDusk(true); assert.ok(sign.material.emissiveIntensity > day);
+    assert.ok(city.coreGroup.children.length < 30, 'static props should remain batched');
+  } finally { globalThis.document = originalDocument; }
+});
 const player = (id) => ({ id, name: id, carId: 'apex_gt', skinId: 'midnight_sapphire', modId: 'overcharge', isHost: true, isBot: false, ready: true });
 function engineWithPlayers() {
   return new RaceEngine([player('a'), player('b')], 'harbor_expressway', 3, 'pro', 'pure_race', () => {}, () => {});

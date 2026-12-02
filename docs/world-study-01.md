@@ -1,5 +1,7 @@
 # Harbor world study 01
 
+Follow-up: [City study 02](world-study-02.md) adds natural tree forms, street frontages, props and ambient life. The notes below describe the original road pass.
+
 Scope: first 200m of Harbor, with wetness fading out by 220m. This pass changes surfaces, barrier profiles and lighting; the existing procedural city is a backdrop, not a finished art pass.
 
 ## Review

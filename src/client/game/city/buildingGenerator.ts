@@ -1,10 +1,12 @@
 import * as THREE from 'three';
 import { NeonTrack } from '../../../shared/track.js';
 import { UrbanMaterialLibrary } from '../materials.js';
+import { occupiedFacades } from './occupiedFacades.js';
 
 export interface CityBuildResult {
   coreGroup: THREE.Group;
   detailGroup: THREE.Group;
+  setDusk: (dusk: boolean) => void;
 }
 
 /**
@@ -20,6 +22,7 @@ export function buildUrbanBuildings(
 ): CityBuildResult {
   const coreGroup = new THREE.Group();
   const detailGroup = new THREE.Group();
+  const setDusk = occupiedFacades([mats.curtainGlassOpaque, mats.brutalistConcrete, mats.redBrick]);
 
   let seed = 482711;
   const rand = () => {
@@ -200,5 +203,5 @@ export function buildUrbanBuildings(
     false
   );
 
-  return { coreGroup, detailGroup };
+  return { coreGroup, detailGroup, setDusk };
 }

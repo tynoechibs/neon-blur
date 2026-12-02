@@ -12,6 +12,7 @@ scene.applySettings({...DEFAULT_SETTINGS,resolutionScale:1,shadows:'high',postPr
 scene.setLightingMood('overcast_dusk');world.setLightingMood('overcast_dusk');
 const slider=document.getElementById('distance') as HTMLInputElement;
 let view='drive',wet=true,dusk=true,moving=false,reflection=true;
+let cityMotion=true;
 for(const button of document.querySelectorAll<HTMLButtonElement>('[data-view]'))button.onclick=()=>{
   view=button.dataset.view!;
   for(const other of document.querySelectorAll('[data-view]'))other.setAttribute('aria-pressed',String(other===button));
@@ -24,6 +25,7 @@ toggle('weather',()=>{wet=!wet;world.setRoadWetness(wet?1:0);return wet;},'Wet r
 toggle('time',()=>{dusk=!dusk;const mood=dusk?'overcast_dusk':'golden_hour';scene.setLightingMood(mood);world.setLightingMood(mood);return dusk;},'Dusk','Golden hour');
 toggle('motion',()=>moving=!moving,'Stop driving','Auto drive');
 toggle('reflections',()=>{reflection=!reflection;world.setRoadReflections(reflection);return reflection;},'Reflections on','Reflections off');
+toggle('life',()=>{cityMotion=!cityMotion;world.setCityMotion(cityMotion);return cityMotion;},'City motion on','City motion off');
 let previous=performance.now(),frames=0,sampleTime=previous;
 function frame(now:number):void {
   const dt=Math.min(0.05,(now-previous)/1000);previous=now;
@@ -32,6 +34,9 @@ function frame(now:number):void {
   if(view==='surface'){
     scene.camera.position.set(f.x+4,f.y+0.55,f.z);
     scene.camera.lookAt(f.x+2,f.y,f.z+8);
+  }else if(view==='city'){
+    scene.camera.position.set(f.x+track.halfWidth-1,f.y+2.1,f.z);
+    scene.camera.lookAt(f.x+track.halfWidth+10,f.y+3.2,f.z+19);
   }else if(view==='barrier'){
     scene.camera.position.set(f.x+track.halfWidth-3,f.y+1.1,f.z);
     scene.camera.lookAt(f.x+track.halfWidth+0.5,f.y+0.65,f.z+13);

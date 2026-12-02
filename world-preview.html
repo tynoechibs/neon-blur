@@ -8,10 +8,11 @@
 .eyebrow{font-size:10px;letter-spacing:.22em;color:#71d9ed}h1{font-size:25px;font-weight:500;margin:10px 0 6px}p{color:#9fb0bf;line-height:1.5;font-size:12px;margin:0 0 18px}.row{display:flex;gap:6px;margin:10px 0}button,a{font:inherit;font-size:11px;border:1px solid #ffffff24;background:#ffffff09;color:#dbe7ed;border-radius:5px;padding:9px 10px;cursor:pointer;text-decoration:none}button[aria-pressed=true]{background:#49cce51c;border-color:#4dcde5;color:#91eafa}label{display:block;color:#9fb0bf;font-size:11px;margin:18px 0 7px}input{width:100%;accent-color:#5cd8ed}.footer{position:fixed;bottom:22px;left:28px;font-size:11px;color:#adc0ce}.footer a{padding:0;border:0;background:none;font-size:11px}#fps{position:fixed;right:22px;bottom:22px;font-size:11px;color:#adc0ce}#error{color:#ffc2a2;display:none} @media(max-width:600px){.panel{left:12px;top:12px;width:270px;padding:15px}.footer{left:12px;bottom:12px}}
 </style></head>
 <body><div id="view"></div><section class="panel">
-<div class="eyebrow">NEON BLUR / WORLD STUDY 01</div><h1>Dusk after rain.</h1><p>A first pass on Harbor's road surface, barriers and route lighting.</p>
-<div class="row"><button data-view="drive" aria-pressed="true">Driving</button><button data-view="surface" aria-pressed="false">Surface</button><button data-view="barrier" aria-pressed="false">Barriers</button></div>
+<div class="eyebrow">NEON BLUR / WORLD STUDY 02</div><h1>The city stays awake.</h1><p>Branching trees, lit storefronts and everyday street life around Harbor.</p>
+<div class="row"><button data-view="drive" aria-pressed="true">Driving</button><button data-view="surface" aria-pressed="false">Surface</button><button data-view="barrier" aria-pressed="false">Barriers</button><button data-view="city" aria-pressed="false">City</button></div>
 <label for="distance">EXPLORE THE FIRST 200 METRES</label><input id="distance" aria-label="Position along the road" type="range" min="18" max="190" value="22">
 <div class="row"><button id="weather" aria-pressed="true">Wet road</button><button id="time" aria-pressed="true">Dusk</button><button id="motion" aria-pressed="false">Auto drive</button></div>
 <div class="row"><button id="reflections" aria-pressed="true">Reflections on</button><a href="/">Back to game</a></div><p id="error"></p>
+<div class="row"><button id="life" aria-pressed="true">City motion on</button></div>
 </section><div class="footer">Harbor Expressway · <a href="/credits.html" target="_blank" rel="noopener">Asset credits</a></div><div id="fps"></div>
 <script type="module" src="/src/client/worldPreview.ts"></script></body></html>

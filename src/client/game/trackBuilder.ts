@@ -6,6 +6,7 @@ import { buildStreetProps, StreetPropsHandle } from './city/streetProps.js';
 import { UrbanMaterialLibrary } from './materials.js';
 import { buildRealisticRoadway } from './road/asphaltGenerator.js';
 import { RoadSlice } from './world/roadSlice.js';
+import { LivedCity } from './city/livedCity.js';
 
 interface DestructibleCone {
   mesh: THREE.Mesh;
@@ -37,6 +38,10 @@ export class TrackBuilder {
   private elapsedTime = 0;
   private roadSlice: RoadSlice | null = null;
   private roadWetness!: (value: number) => void;
+  private cityWindows!: (dusk: boolean) => void;
+  private livedCity: LivedCity | null = null;
+  private cityMotion = true;
+  private cityTime = 0;
 
   constructor(track: NeonTrack) {
     this.buildDaylightSkyAndGround();
@@ -63,8 +68,14 @@ export class TrackBuilder {
 
     // 6. Modular urban buildings (glass curtain, brutalist precast, industrial brick + rooftop clutter)
     const city = buildUrbanBuildings(track, this.mats);
+    this.cityWindows = city.setDusk;
     this.group.add(city.coreGroup);
     this.highDetailGroup.add(city.detailGroup);
+    if (track.id === 'harbor_expressway') {
+      this.livedCity = new LivedCity(track);
+      this.group.add(this.livedCity.coreGroup);
+      this.highDetailGroup.add(this.livedCity.detailGroup);
+    }
 
     // 7. Client-side destructible apex traffic cones (scatter physically on impact!)
     this.buildDestructibleCones(track);
@@ -77,6 +88,8 @@ export class TrackBuilder {
   }
 
   public setLightingMood(mood: LightingMood): void {
+    this.cityWindows(mood === 'overcast_dusk');
+    this.livedCity?.setDusk(mood === 'overcast_dusk');
     this.roadSlice?.setMood(mood==='overcast_dusk');
     if (!this.skyMat) return;
     if (mood === 'overcast_dusk') {
@@ -197,7 +210,9 @@ export class TrackBuilder {
   public update(dt: number, countdown: number, racing: boolean, _camPos?: THREE.Vector3): void {
     this.roadSlice?.update(_camPos);
     this.elapsedTime += dt;
-    this.streetProps.update(this.elapsedTime);
+    if (this.cityMotion) this.cityTime += dt;
+    this.streetProps.update(this.cityTime);
+    this.livedCity?.update(dt);
 
     // Functional motorsport gantry start lights (red -> green)
     for (let i = 0; i < this.startLights.length; i++) {
@@ -222,6 +237,12 @@ export class TrackBuilder {
   }
 
   public setRoadReflections(enabled: boolean): void { this.roadSlice?.setQuality(enabled); }
+
+  public setCityMotion(enabled: boolean): void {
+    this.cityMotion = enabled;
+    this.streetProps.setMotion(enabled);
+    this.livedCity?.setMotion(enabled);
+  }
 
   public pulseCheckpoint(_index: number): void {
     // Grounded urban gantries have no glowing neon pulse
