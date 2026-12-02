@@ -1,6 +1,17 @@
 # NEON BLUR — 3D Multiplayer Arcade Combat Racing
 
-A lightweight, smooth, browser-based 3D multiplayer combat racer inspired by **Blur (2010)**. Built with **Vite + TypeScript + Three.js + Web Audio API** on the frontend and **Node.js + Express + Socket.io** on a single port. Zero external `.glb`/`.mp3` assets — all 3D geometry, city textures, particle shaders, and engine/combat sound effects are generated procedurally.
+A browser-based 3D multiplayer combat racer inspired by **Blur (2010)**. Built with **Vite + TypeScript + Three.js + Web Audio API** on the frontend and **Node.js + Express + Socket.io** on a single port. The APEX GT showcase loads a detailed third-party GLB; other cars, track geometry and sound effects are generated procedurally. All cars retain a procedural fallback if an external model is unavailable.
+
+## Realism and multiplayer upgrade
+
+- Named paint and wheel bindings, per-instance model resources, corrected import centering, and preserved functional lights/exhaust. APEX GT uses the credited Ferrari 458 Italia showcase; its external download requires internet access. Other chassis remain procedural.
+- One input sequence per 60 Hz physics step, sent in 30 Hz batches and consumed on the server with bounded queues. Inputs expire after 250 ms; malformed and duplicate inputs are ignored. Server authority over movement, pickups, damage and race progress remains intact.
+- Server-time interpolation with adaptive jitter buffering and capped extrapolation. Disconnect returns to the menu; rejoin uses an available AI seat. This does not implement authenticated seat recovery.
+- Drift charge requires steering/slip; cars on separate overpass levels no longer collide.
+
+Run `npm test` for deterministic simulation and model-normalization tests. `npm run build` performs the full client/server typecheck and production build. `npm run prepare:assets` copies the installed Three.js Draco decoders into the public assets directory; build and dev run it automatically.
+
+See [asset setup](public/assets/models/README.md), [credits](public/credits.html), and [upgrade validation / next stages](docs/realism-upgrade.md).
 
 ## Quick Start (One Command)
 

@@ -48,6 +48,7 @@ export class GameEngine {
   private keys = new Set<string>();
   private prevPadButtons: boolean[] = [];
   private inputSeq = 0;
+  private unsentInputs: PlayerInput[] = [];
   private lastInputSendMs = 0;
   private physAccum = 0;
   private lookBackHeld = false;
@@ -144,6 +145,10 @@ export class GameEngine {
 
   public setRaceActive(active: boolean): void {
     this.activeRace = active;
+    this.physAccum = 0;
+    this.unsentInputs = [];
+    this.lastProcessedSnapTime = 0;
+    this.keys.clear();
     if (!active) {
       this.paused = false;
       this.localPredicted = null;
@@ -437,7 +442,7 @@ export class GameEngine {
     this.lookBackHeld = lookBack;
 
     return {
-      seq: ++this.inputSeq,
+      seq: this.inputSeq,
       throttle,
       brake,
       steer,
@@ -603,14 +608,9 @@ export class GameEngine {
       return;
     }
 
-    // 1. Local input send (30Hz) & 60Hz local physics prediction with ring-buffer recording
+    // One sequence per fixed physics step. Batch the exact predicted commands at 30 Hz.
     const canMove = latestSnap.phase === 'racing' && !(this.localPredicted?.finished ?? false);
     const input = this.sampleLocalInput();
-
-    if (nowMs - this.lastInputSendMs >= 33) {
-      this.lastInputSendMs = nowMs;
-      this.net.sendInput(input);
-    }
 
     // Smoothly decay visual reconciliation error offset
     const offsetDecay = Math.exp(-14 * dt);
@@ -621,9 +621,11 @@ export class GameEngine {
       this.physAccum = Math.min(0.08, this.physAccum + dt);
       const stepDt = GAME_CONSTANTS.PHYSICS_DT;
       while (this.physAccum >= stepDt) {
-        const res = stepCarPhysics(this.localPredicted, input, this.activeTrack, stepDt, canMove);
+        const command = { ...input, seq: ++this.inputSeq };
+        this.unsentInputs.push(command);
+        const res = stepCarPhysics(this.localPredicted, command, this.activeTrack, stepDt, canMove);
         if (canMove) {
-          this.pendingInputs.push({ seq: input.seq, input: { ...input } });
+          this.pendingInputs.push({ seq: command.seq, input: command });
           if (this.pendingInputs.length > 120) this.pendingInputs.shift();
         }
         if (res.gearShiftedUp) {
@@ -632,6 +634,11 @@ export class GameEngine {
         }
         this.physAccum -= stepDt;
       }
+    }
+
+    if (nowMs - this.lastInputSendMs >= 1000 / GAME_CONSTANTS.SERVER_TICK_HZ) {
+      this.lastInputSendMs = nowMs;
+      if (this.unsentInputs.length) this.net.sendInput(this.unsentInputs.splice(0));
     }
 
     // 2. Sync & update all 3D CarVisuals

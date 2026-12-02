@@ -117,13 +117,15 @@ export function stepCarPhysics(
 
   // 2. Weight-Transfer Drift Mechanics
   const canDrift = vFwd > 22 && !racer.airborne;
-  const wantsDrift = input.drift && canDrift;
   const wasDrifting = racer.drifting;
+  const wantsDrift = input.drift && canDrift && (wasDrifting || Math.abs(racer.steerAngle) > 0.2);
 
   if (wantsDrift) {
     racer.drifting = true;
     const slipEffort = Math.min(1, Math.abs(vLat) / 14 + Math.abs(racer.steerAngle) * 0.75);
-    racer.driftCharge = Math.min(1, racer.driftCharge + dt * (0.45 + 0.65 * slipEffort));
+    // Straight-line handbrake holding must not farm a free exit boost.
+    const chargeRate = slipEffort > 0.2 ? 1.1 * slipEffort : 0;
+    racer.driftCharge = Math.min(1, racer.driftCharge + dt * chargeRate);
   } else {
     if (wasDrifting && racer.driftCharge >= GAME_CONSTANTS.DRIFT_CHARGE_THRESHOLD) {
       if (racer.boostType !== 'nitro') {
@@ -380,6 +382,8 @@ export function updateSlipstreamDrafting(racers: RacerState[], dt: number): void
 export function resolveCarCollision(a: RacerState, b: RacerState): CarCollisionResult {
   const zero: CarCollisionResult = { impactSpeed: 0, contactX: 0, contactZ: 0 };
   if (a.wreckTimer > 0 || b.wreckTimer > 0) return zero;
+  // Cars crossing on different levels of an overpass cannot hit one another.
+  if (Math.abs(a.y - b.y) > 1.8) return zero;
 
   // Quick broadphase circle reject (diagonal radius ~2.56m -> 5.2m combined)
   const dx = b.x - a.x;

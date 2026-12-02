@@ -1,5 +1,6 @@
 import { io, Socket } from 'socket.io-client';
 import { normalizeAngle } from '../../shared/track.js';
+import { SnapshotClock } from './snapshotClock.js';
 import {
   CarId,
   ClientToServerEvents,
@@ -30,6 +31,7 @@ export interface InterpolatedPose {
 }
 
 export interface NetworkCallbacks {
+  onDisconnect?: () => void;
   onRoomUpdate: (room: RoomState) => void;
   onSnapshot: (snapshot: RaceSnapshot) => void;
   onPodium: (entries: PodiumEntry[]) => void;
@@ -41,7 +43,7 @@ export class NetworkClient {
   private cb: NetworkCallbacks;
   private buffer: StampedSnapshot[] = [];
   private readonly maxBuffer = 20;
-  private readonly interpDelayMs = 82;
+  private readonly clock = new SnapshotClock();
 
   public playerId = '';
 
@@ -52,9 +54,16 @@ export class NetworkClient {
     });
 
     this.socket.on('connect', () => {
+      this.clearBuffer();
       if (this.socket.id) {
         this.playerId = this.socket.id;
       }
+    });
+
+    this.socket.on('disconnect', () => {
+      this.clearBuffer();
+      this.cb.onDisconnect?.();
+      this.cb.onError('Connection lost. Reconnect, then rejoin a room to race again.');
     });
 
     this.socket.on('room:update', (room) => {
@@ -62,7 +71,9 @@ export class NetworkClient {
     });
 
     this.socket.on('race:snapshot', (snapshot) => {
-      this.buffer.push({ receivedAt: performance.now(), snapshot });
+      const receivedAt = performance.now();
+      if (!this.clock.record(snapshot.serverTime, receivedAt)) return;
+      this.buffer.push({ receivedAt, snapshot });
       if (this.buffer.length > this.maxBuffer) {
         this.buffer.shift();
       }
@@ -80,6 +91,7 @@ export class NetworkClient {
 
   public clearBuffer(): void {
     this.buffer = [];
+    this.clock.reset();
   }
 
   public getLatestSnapshot(): RaceSnapshot | null {
@@ -170,8 +182,9 @@ export class NetworkClient {
     this.socket.emit('room:returnLobby');
   }
 
-  public sendInput(input: PlayerInput): void {
-    this.socket.emit('race:input', input);
+  public sendInput(input: PlayerInput[]): void {
+    // Never queue stale throttle/steering while disconnected.
+    if (this.socket.connected) this.socket.emit('race:input', input);
   }
 
   public cycleSlot(dir: 1 | -1 | 0 | 2 | 3): void {
@@ -190,13 +203,13 @@ export class NetworkClient {
     const len = this.buffer.length;
     if (len === 0) return null;
 
-    const renderTime = nowMs - this.interpDelayMs;
+    const renderTime = this.clock.renderTime(nowMs);
     const latest = this.buffer[len - 1];
 
-    if (renderTime >= latest.receivedAt || len === 1) {
+    if (renderTime >= latest.snapshot.serverTime || len === 1) {
       const r = latest.snapshot.racers.find((x) => x.id === id);
       if (!r) return null;
-      const extrapSec = Math.min(0.14, Math.max(0, (renderTime - latest.receivedAt) / 1000));
+      const extrapSec = Math.min(0.1, Math.max(0, (renderTime - latest.snapshot.serverTime) / 1000));
       if (r.wreckTimer > 0) {
         return { x: r.x, y: r.y, z: r.z, yaw: r.yaw, state: r };
       }
@@ -211,7 +224,7 @@ export class NetworkClient {
 
     let idxA = 0;
     for (let i = len - 2; i >= 0; i--) {
-      if (this.buffer[i].receivedAt <= renderTime) {
+      if (this.buffer[i].snapshot.serverTime <= renderTime) {
         idxA = i;
         break;
       }
@@ -224,8 +237,8 @@ export class NetworkClient {
     if (!rB) return rA ? { x: rA.x, y: rA.y, z: rA.z, yaw: rA.yaw, state: rA } : null;
     if (!rA) return { x: rB.x, y: rB.y, z: rB.z, yaw: rB.yaw, state: rB };
 
-    const span = snapB.receivedAt - snapA.receivedAt;
-    const t = span > 0.001 ? Math.max(0, Math.min(1, (renderTime - snapA.receivedAt) / span)) : 1;
+    const span = snapB.snapshot.serverTime - snapA.snapshot.serverTime;
+    const t = span > 0.001 ? Math.max(0, Math.min(1, (renderTime - snapA.snapshot.serverTime) / span)) : 1;
 
     const jumpSq = (rB.x - rA.x) ** 2 + (rB.z - rA.z) ** 2;
     if (jumpSq > 400) {

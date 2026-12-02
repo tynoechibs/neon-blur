@@ -64,6 +64,11 @@ const net = new NetworkClient({
   onError(msg) {
     menu.setError(msg);
   },
+  onDisconnect() {
+    currentRoom = null;
+    engine.setRaceActive(false);
+    menu.showHome();
+  },
 });
 
 engine = new GameEngine(gameContainer, sound, hud, net, (paused) => {

@@ -551,6 +551,7 @@ export class MenuManager {
             <span><kbd>LMB</kbd>/<kbd>F</kbd> FIRE FWD</span>
             <span><kbd>RMB</kbd>/<kbd>R</kbd> FIRE BACK</span>
             <span><kbd>C</kbd> REAR VIEW</span>
+            <a href="/credits.html" target="_blank" rel="noopener">ASSET CREDITS</a>
           </div>
         </div>
       `;

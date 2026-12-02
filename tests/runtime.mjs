@@ -1,0 +1,188 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import * as THREE from 'three';
+import { InputBuffer } from '../src/server/inputBuffer.js';
+import { SnapshotClock } from '../src/client/net/snapshotClock.js';
+import { normalizeCarModel } from '../src/client/game/modelNormalization.js';
+import { stepCarPhysics, resolveCarCollision } from '../src/shared/physics.js';
+import { RaceEngine } from '../src/server/raceEngine.js';
+import { getTrack } from '../src/shared/track.js';
+import { CarVisual } from '../src/client/game/carMesh.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+
+const command = (seq, extra = {}) => ({ seq, throttle: 1, brake: 0, steer: 0, drift: false, ...extra });
+const player = (id) => ({ id, name: id, carId: 'apex_gt', skinId: 'midnight_sapphire', modId: 'overcharge', isHost: true, isBot: false, ready: true });
+function engineWithPlayers() {
+  return new RaceEngine([player('a'), player('b')], 'harbor_expressway', 3, 'pro', 'pure_race', () => {}, () => {});
+}
+
+test('batched commands preserve every fixed step and steering change', () => {
+  const buffer = new InputBuffer();
+  buffer.push([command(1, { steer: 1 }), command(2, { steer: -1 })], 0);
+  assert.equal(buffer.consume(10).steer, 1);
+  assert.equal(buffer.consume(20).steer, -1);
+});
+test('duplicates, reordered commands and invalid payloads cannot poison input', () => {
+  const buffer = new InputBuffer();
+  for (const payload of [null, undefined, {}, 'bad', command(NaN), command(1, { throttle: Infinity })]) buffer.push(payload, 0);
+  buffer.push(command(2), 0);
+  buffer.push([command(2), command(1), command(3, { drift: 'yes' })], 10);
+  assert.equal(buffer.consume(20).seq, 2);
+  assert.equal(buffer.consume(30).seq, 2);
+});
+test('analog controls clamp to physical limits', () => {
+  const buffer = new InputBuffer();
+  buffer.push(command(1, { throttle: 9, brake: -1, steer: -5 }), 0);
+  assert.deepEqual(buffer.consume(0), command(1, { throttle: 1, brake: 0, steer: -1 }));
+});
+test('stale inputs release throttle and discard old backlog', () => {
+  const buffer = new InputBuffer();
+  buffer.push([command(1), command(2)], 0);
+  assert.equal(buffer.consume(251).throttle, 0);
+  buffer.push(command(3, { steer: 1 }), 260);
+  assert.equal(buffer.consume(260).seq, 3);
+});
+test('input flooding remains bounded and costs one command per physics step', () => {
+  const buffer = new InputBuffer();
+  for (let seq = 1; seq <= 10000; seq++) buffer.push(command(seq), 0);
+  assert.equal(buffer.consume(1).seq, 10000 - InputBuffer.MAX_QUEUE + 1);
+  buffer.push(Array.from({ length: 100 }, (_, n) => command(20000 + n)), 0);
+  assert.equal(buffer.consume(2).seq, 10000 - InputBuffer.MAX_QUEUE + 2);
+});
+test('snapshot clock handles arbitrary clock skew and ignores old packets', () => {
+  const clock = new SnapshotClock();
+  assert.equal(clock.record(1700000000000, 100), true);
+  assert.equal(clock.record(1700000000000, 110), false);
+  assert.equal(clock.record(1699999999999, 120), false);
+  assert.equal(clock.renderTime(200), 1700000000018);
+});
+test('jitter compensation never reverses render time; rematch resets clock', () => {
+  const clock = new SnapshotClock();
+  clock.record(1000, 100);
+  const before = clock.renderTime(200);
+  clock.record(1033, 250);
+  assert.ok(clock.renderTime(201) >= before);
+  clock.reset();
+  assert.equal(clock.record(1, 300), true);
+});
+test('off-center X-forward models normalize after rotation and scaling', () => {
+  const raw = new THREE.Group();
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(10, 2, 4));
+  mesh.position.set(20, 7, -10);
+  raw.add(mesh);
+  const result = normalizeCarModel(raw);
+  const bounds = new THREE.Box3().setFromObject(result);
+  const center = bounds.getCenter(new THREE.Vector3());
+  assert.ok(Math.abs(center.x) < 1e-6 && Math.abs(center.z) < 1e-6);
+  assert.ok(Math.abs(bounds.min.y) < 1e-6);
+  assert.ok(Math.abs(bounds.max.z - bounds.min.z - 4.65) < 1e-6);
+});
+test('empty model geometry fails safely', () => {
+  assert.throws(() => normalizeCarModel(new THREE.Group()), /invalid dimensions/);
+});
+test('separated overpass decks cannot collide', () => {
+  const engine = engineWithPlayers();
+  const a = engine.racers.get('a');
+  const b = engine.racers.get('b');
+  Object.assign(b, { x: a.x, z: a.z, y: a.y + 5 });
+  const original = a.x;
+  assert.equal(resolveCarCollision(a, b).impactSpeed, 0);
+  assert.equal(a.x, original);
+});
+test('same-level overlapping cars still separate', () => {
+  const engine = engineWithPlayers();
+  const a = engine.racers.get('a');
+  const b = engine.racers.get('b');
+  Object.assign(b, { x: a.x + 0.1, z: a.z, y: a.y });
+  resolveCarCollision(a, b);
+  assert.ok(Math.hypot(a.x - b.x, a.z - b.z) > 1);
+});
+test('holding drift in a straight line cannot generate an exit boost', () => {
+  const engine = engineWithPlayers();
+  const racer = engine.racers.get('a');
+  racer.speed = 40;
+  racer.vx = Math.sin(racer.yaw) * 40;
+  racer.vz = Math.cos(racer.yaw) * 40;
+  stepCarPhysics(racer, command(1, { drift: true }), getTrack('harbor_expressway'), 1 / 60, true);
+  assert.equal(racer.drifting, false);
+  assert.equal(racer.driftCharge, 0);
+});
+test('steered high-speed drift still enters drift mode and charges', () => {
+  const engine = engineWithPlayers();
+  const racer = engine.racers.get('a');
+  Object.assign(racer, { speed: 40, vx: Math.sin(racer.yaw) * 40, vz: Math.cos(racer.yaw) * 40, steerAngle: 0.7 });
+  stepCarPhysics(racer, command(1, { steer: 1, drift: true }), getTrack('harbor_expressway'), 1 / 60, true);
+  assert.equal(racer.drifting, true);
+  assert.ok(racer.driftCharge > 0);
+});
+test('server consumes distinct commands within fixed substeps', () => {
+  const engine = engineWithPlayers();
+  engine.setInput('a', [command(1), command(2), command(3), command(4)]);
+  engine.lastTickTime = Date.now() - 34;
+  engine.tick();
+  assert.equal(engine.racers.get('a').lastProcessedSeq, 2);
+  assert.equal(engine.inputBuffers.get('a').consume(performance.now()).seq, 3);
+});
+test('disconnect takes over with AI; hot join starts a fresh command sequence', () => {
+  const engine = engineWithPlayers();
+  engine.setInput('a', command(100));
+  engine.removePlayer('a');
+  assert.equal(engine.racers.get('a').isBot, true);
+  assert.equal(engine.inputBuffers.has('a'), false);
+  assert.equal(engine.hotJoinPlayer(player('new')), true);
+  engine.setInput('new', command(1));
+  assert.equal(engine.inputBuffers.get('new').consume(performance.now()).seq, 1);
+});
+
+test('custom models retain effects, hide duplicate wheels and isolate rival paint', async () => {
+  const originalFetch = globalThis.fetch;
+  const originalDocument = globalThis.document;
+  const originalLoad = GLTFLoader.prototype.loadAsync;
+  const context = new Proxy({}, { get: (_target, key) =>
+    key === 'createRadialGradient' || key === 'createLinearGradient'
+      ? () => ({ addColorStop() {} }) : () => {} });
+  globalThis.document = { createElement: () => ({ width: 0, height: 0, getContext: () => context }) };
+  globalThis.fetch = async () => ({ ok: true, json: async () => ({ models: [
+    { id: 'apex_gt', url: 'test.glb', includesWheels: true, paintMeshes: ['body'], wheels: [{ name: 'wheel_fl', front: true }] },
+    { id: 'hyperion_x', url: 'delayed.glb' },
+  ] }) });
+  let release;
+  GLTFLoader.prototype.loadAsync = async function(url) {
+    if (url === 'delayed.glb') await new Promise((resolve) => { release = resolve; });
+    const scene = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.BoxGeometry(2, 1, 4));
+    body.name = 'body';
+    const wheel = new THREE.Group();
+    wheel.name = 'wheel_fl';
+    scene.add(body, wheel);
+    return { scene };
+  };
+  let a, b, removed;
+  try {
+    a = new CarVisual('apex_gt', 'midnight_sapphire', 'A', true);
+    b = new CarVisual('apex_gt', 'inferno_crimson', 'B', true);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(a.customHasWheels, true);
+    assert.ok(a.proceduralWheelRoots.every((root) => !root.visible));
+    assert.ok(a.proceduralBody.every((body) => !body.visible));
+    assert.ok(a.flameMeshes.every((flame) => flame.parent === a.chassisGroup));
+    assert.ok(a.chassisGroup.children.some((mesh) => mesh.material === a.brakeLightMat));
+    assert.equal(a.customWheels.length, 1);
+    const paintA = a.chassisGroup.getObjectByName('body').material;
+    const paintB = b.chassisGroup.getObjectByName('body').material;
+    assert.notEqual(paintA, paintB);
+    assert.notEqual(paintA.color.getHex(), paintB.color.getHex());
+    removed = new CarVisual('hyperion_x', 'midnight_sapphire', 'REMOVED', true);
+    await new Promise((resolve) => setImmediate(resolve));
+    const childrenBefore = removed.chassisGroup.children.length;
+    removed.dispose();
+    release();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(removed.chassisGroup.children.length, childrenBefore);
+  } finally {
+    a?.dispose(); b?.dispose();
+    GLTFLoader.prototype.loadAsync = originalLoad;
+    globalThis.fetch = originalFetch;
+    globalThis.document = originalDocument;
+  }
+});
