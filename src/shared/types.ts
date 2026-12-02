@@ -454,7 +454,7 @@ export interface ClientToServerEvents {
   'room:start': () => void;
   'room:rematch': () => void;
   'room:returnLobby': () => void;
-  'race:input': (input: PlayerInput) => void;
+  'race:input': (input: PlayerInput | PlayerInput[]) => void;
   'race:cycleSlot': (dir: 1 | -1 | 0 | 2 | 3) => void;
   'race:discardSlot': () => void;
   'race:fire': (payload: { backward: boolean }) => void;

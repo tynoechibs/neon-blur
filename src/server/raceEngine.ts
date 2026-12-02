@@ -23,6 +23,7 @@ import {
   TrackId,
 } from '../shared/types.js';
 import { BotController } from './botAI.js';
+import { InputBuffer } from './inputBuffer.js';
 
 interface InternalProjectile extends ProjectileState {
   age: number;
@@ -64,6 +65,7 @@ export class RaceEngine {
   private track: NeonTrack;
   private racers = new Map<string, RacerState>();
   private latestInputs = new Map<string, PlayerInput>();
+  private inputBuffers = new Map<string, InputBuffer>();
   private padCooldowns: number[];
   private padTypes: PowerUpType[];
   private projectiles: InternalProjectile[] = [];
@@ -165,6 +167,7 @@ export class RaceEngine {
       };
       this.racers.set(p.id, racer);
       this.latestInputs.set(p.id, { seq: 0, throttle: 0, brake: 0, steer: 0, drift: false });
+      if (!p.isBot) this.inputBuffers.set(p.id, new InputBuffer());
       if (p.isBot) {
         this.botAI.registerBot(p.id, idx);
       }
@@ -208,6 +211,7 @@ export class RaceEngine {
     const oldId = targetBot.id;
     this.racers.delete(oldId);
     this.latestInputs.delete(oldId);
+    this.inputBuffers.delete(oldId);
     this.botAI.unregisterBot(oldId);
 
     targetBot.id = player.id;
@@ -221,10 +225,12 @@ export class RaceEngine {
 
     this.racers.set(player.id, targetBot);
     this.latestInputs.set(player.id, { seq: 0, throttle: 0, brake: 0, steer: 0, drift: false });
+    this.inputBuffers.set(player.id, new InputBuffer());
     return true;
   }
 
   public removePlayer(id: string): void {
+    this.inputBuffers.delete(id);
     const racer = this.racers.get(id);
     if (racer && !racer.isBot) {
       racer.isBot = true;
@@ -233,16 +239,10 @@ export class RaceEngine {
     }
   }
 
-  public setInput(playerId: string, input: PlayerInput): void {
+  public setInput(playerId: string, input: PlayerInput | PlayerInput[]): void {
     const racer = this.racers.get(playerId);
     if (!racer || racer.isBot) return;
-    this.latestInputs.set(playerId, {
-      seq: input.seq,
-      throttle: Number.isFinite(input.throttle) ? Math.max(0, Math.min(1, input.throttle)) : 0,
-      brake: Number.isFinite(input.brake) ? Math.max(0, Math.min(1, input.brake)) : 0,
-      steer: Number.isFinite(input.steer) ? Math.max(-1, Math.min(1, input.steer)) : 0,
-      drift: Boolean(input.drift),
-    });
+    this.inputBuffers.get(playerId)?.push(input, performance.now());
   }
 
   public cycleSlot(playerId: string, dir: 1 | -1 | 0 | 2 | 3): void {
@@ -766,7 +766,9 @@ export class RaceEngine {
           }
         }
 
-        const inp = this.latestInputs.get(r.id) ?? {
+        const inp = ((!r.isBot && !r.finished)
+          ? this.inputBuffers.get(r.id)?.consume(performance.now())
+          : this.latestInputs.get(r.id)) ?? {
           seq: 0,
           throttle: 0,
           brake: 0,

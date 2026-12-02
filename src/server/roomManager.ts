@@ -340,7 +340,7 @@ export class RoomManager {
       this.broadcastRoom(room);
     });
 
-    socket.on('race:input', (input: PlayerInput) => {
+    socket.on('race:input', (input: PlayerInput | PlayerInput[]) => {
       const room = this.getRoomForSocket(socket.id);
       if (!room || !room.engine) return;
       room.engine.setInput(socket.id, input);

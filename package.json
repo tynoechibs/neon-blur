@@ -4,6 +4,10 @@
   "description": "Browser-based 3D multiplayer arcade combat racing game inspired by Blur (2010)",
   "type": "module",
   "scripts": {
+    "prepare:assets": "node scripts/prepare-assets.mjs",
+    "predev": "npm run prepare:assets",
+    "prebuild": "npm run prepare:assets",
+    "test": "node scripts/test.mjs",
     "dev": "concurrently \"npm run dev:server\" \"npm run dev:client\"",
     "dev:server": "tsx watch src/server/index.ts",
     "dev:client": "vite",

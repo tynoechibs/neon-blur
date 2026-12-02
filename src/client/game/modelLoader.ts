@@ -1,72 +1,87 @@
 import * as THREE from 'three';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { CarId } from '../../shared/types.js';
+import { clone as cloneSkeleton } from 'three/examples/jsm/utils/SkeletonUtils.js';
+import type { CarId } from '../../shared/types.js';
+import { normalizeCarModel } from './modelNormalization.js';
 
-const modelCache = new Map<CarId, Promise<THREE.Group | null>>();
-let manifestPromise: Promise<Set<string>> | null = null;
+export interface CarModelSpec {
+  id: CarId;
+  url: string;
+  yawDegrees?: number;
+  length?: number;
+  includesWheels?: boolean;
+  wheels?: { name: string; front: boolean; radius?: number }[];
+  paintMeshes?: string[];
+  brakeMeshes?: string[];
+  author?: string;
+  source?: string;
+  license?: string;
+}
+export interface CustomCarModel { group: THREE.Group; spec: CarModelSpec }
+
+const modelCache = new Map<CarId, Promise<CustomCarModel | null>>();
+let manifestPromise: Promise<CarModelSpec[]> | null = null;
 let gltfLoader: GLTFLoader | null = null;
 
 function getLoader(): GLTFLoader {
   if (gltfLoader) return gltfLoader;
   const draco = new DRACOLoader();
-  draco.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.7/');
+  draco.setDecoderPath('/assets/draco/');
   gltfLoader = new GLTFLoader();
   gltfLoader.setDRACOLoader(draco);
   return gltfLoader;
 }
 
-function getAvailableModels(): Promise<Set<string>> {
+function getAvailableModels(): Promise<CarModelSpec[]> {
   if (manifestPromise) return manifestPromise;
   manifestPromise = fetch('/assets/models/manifest.json')
     .then((r) => (r.ok ? r.json() : { models: [] }))
-    .then((data: { models?: string[] }) => new Set(Array.isArray(data?.models) ? data.models : []))
-    .catch(() => new Set<string>());
+    .then((data: { models?: (CarId | CarModelSpec)[] }) =>
+      (Array.isArray(data?.models) ? data.models : []).map((entry) =>
+        typeof entry === 'string' ? { id: entry, url: `/assets/models/${entry}.glb` } : entry))
+    .catch(() => []);
   return manifestPromise;
 }
 
-/**
- * Checks `/assets/models/manifest.json` for optional custom Draco-compressed `.glb` models.
- * Returns a normalized cloned Group (centered XZ, grounded Y=0, scaled to ~4.65m length)
- * or `null` if no custom `.glb` is configured.
- */
-export function loadCustomCarModel(carId: CarId): Promise<THREE.Group | null> {
-  const existing = modelCache.get(carId);
-  if (existing) {
-    return existing.then((g) => (g ? g.clone(true) : null));
-  }
+export function disposeModelGeometry(group: THREE.Object3D): void {
+  const geometries = new Set<THREE.BufferGeometry>();
+  const materials = new Set<THREE.Material>();
+  group.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    geometries.add(obj.geometry);
+    for (const mat of Array.isArray(obj.material) ? obj.material : [obj.material]) materials.add(mat);
+  });
+  for (const geo of geometries) geo.dispose();
+  for (const mat of materials) mat.dispose();
+  // Textures belong to cached sources and are shared across instances.
+}
 
-  const url = `/assets/models/${carId}.glb`;
-  const promise = (async (): Promise<THREE.Group | null> => {
-    try {
-      const available = await getAvailableModels();
-      if (!available.has(carId)) return null;
-
-      const gltf = await getLoader().loadAsync(url);
-      const raw = gltf.scene;
-      const box = new THREE.Box3().setFromObject(raw);
-      const size = new THREE.Vector3();
-      const center = new THREE.Vector3();
-      box.getSize(size);
-      box.getCenter(center);
-
-      const maxHoriz = Math.max(size.x, size.z, 0.001);
-      const targetLen = 4.65;
-      const scale = targetLen / maxHoriz;
-
-      const wrapper = new THREE.Group();
-      raw.scale.setScalar(scale);
-      raw.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale);
-      if (size.x > size.z * 1.15) {
-        raw.rotation.y = -Math.PI / 2;
+/** Instances own their materials/geometries; paint and damage cannot leak to rivals. */
+export async function loadCustomCarModel(carId: CarId): Promise<CustomCarModel | null> {
+  let cached = modelCache.get(carId);
+  if (!cached) {
+    cached = (async () => {
+      try {
+        const spec = (await getAvailableModels()).find((entry) => entry.id === carId);
+        if (!spec) return null;
+        const gltf = await getLoader().loadAsync(spec.url);
+        return { group: normalizeCarModel(gltf.scene, spec.yawDegrees, spec.length), spec };
+      } catch (error) {
+        console.warn(`Custom model unavailable for ${carId}; using procedural car.`, error);
+        return null;
       }
-      wrapper.add(raw);
-      return wrapper;
-    } catch {
-      return null;
-    }
-  })();
-
-  modelCache.set(carId, promise);
-  return promise.then((g) => (g ? g.clone(true) : null));
+    })();
+    modelCache.set(carId, cached);
+  }
+  const model = await cached;
+  if (!model) return null;
+  const group = cloneSkeleton(model.group) as THREE.Group;
+  group.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    obj.geometry = obj.geometry.clone();
+    obj.material = Array.isArray(obj.material)
+      ? obj.material.map((mat) => mat.clone()) : obj.material.clone();
+  });
+  return { group, spec: model.spec };
 }

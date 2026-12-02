@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { CarSkinSpec, getCarSkin } from '../../shared/skins.js';
 import { CarId, RacerState, SkinId } from '../../shared/types.js';
-import { loadCustomCarModel } from './modelLoader.js';
+import { disposeModelGeometry, loadCustomCarModel } from './modelLoader.js';
 import { createNitroFlameMaterial, createShieldRefractionMaterial } from './shaders.js';
 
 let cachedShadowTex: THREE.CanvasTexture | null = null;
@@ -173,6 +173,11 @@ export class CarVisual {
 
   private wheelSpin = 0;
   private backfireTimer = 0;
+  private disposed = false;
+  private proceduralBody: THREE.Object3D[] = [];
+  private proceduralWheelRoots: THREE.Object3D[] = [];
+  private customHasWheels = false;
+  private customWheels: { wheel: THREE.Object3D; pivot: THREE.Group; front: boolean; radius: number }[] = [];
 
   constructor(carId: CarId, skinId: SkinId, racerName: string, isLocalPlayer: boolean) {
     this.carId = carId;
@@ -207,6 +212,7 @@ export class CarVisual {
     this.root.add(this.chassisGroup);
 
     this.buildSculptedChassis(carId);
+    this.proceduralBody = [...this.chassisGroup.children];
     this.buildRealisticWheels();
     this.buildFunctionalLightsAndContactShadow();
     this.buildExhaustFlames();
@@ -538,12 +544,14 @@ export class CarVisual {
         pivot.position.set(wc.x, wc.y, wc.z);
         pivot.add(wheelSpinGroup, rotor, caliper);
         this.root.add(pivot);
+        this.proceduralWheelRoots.push(pivot);
         this.frontWheelPivots.push(pivot);
       } else {
         const rearHub = new THREE.Group();
         rearHub.position.set(wc.x, wc.y, wc.z);
         rearHub.add(wheelSpinGroup, rotor, caliper);
         this.root.add(rearHub);
+        this.proceduralWheelRoots.push(rearHub);
       }
       this.wheelMeshes.push(wheelSpinGroup);
     }
@@ -684,25 +692,39 @@ export class CarVisual {
   }
 
   private tryAttachCustomGlb(carId: CarId): void {
-    void loadCustomCarModel(carId).then((glbGroup) => {
-      if (!glbGroup) return;
+    void loadCustomCarModel(carId).then((model) => {
+      if (!model) return;
+      const { group: glbGroup, spec } = model;
+      if (this.disposed) { disposeModelGeometry(glbGroup); return; }
       glbGroup.traverse((obj) => {
         if ((obj as THREE.Mesh).isMesh) {
           const mesh = obj as THREE.Mesh;
           mesh.castShadow = true;
           mesh.receiveShadow = true;
-          const mName = (mesh.name || '').toLowerCase();
-          if (mName.includes('body') || mName.includes('paint') || mName.includes('chassis')) {
+          if (spec.paintMeshes?.includes(mesh.name)) {
+            for (const mat of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) mat.dispose();
             mesh.material = this.bodyMat;
+          } else if (spec.brakeMeshes?.includes(mesh.name)) {
+            for (const mat of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) mat.dispose();
+            mesh.material = this.brakeLightMat;
           }
         }
       });
 
-      for (let i = this.chassisGroup.children.length - 1; i >= 0; i--) {
-        const child = this.chassisGroup.children[i];
-        if (child.type === 'Mesh') {
-          this.chassisGroup.remove(child);
-        }
+      // Keep functional lights and exhaust; hide only the generated body.
+      for (const child of this.proceduralBody) child.visible = false;
+      this.customHasWheels = spec.includesWheels ?? false;
+      for (const root of this.proceduralWheelRoots) root.visible = !this.customHasWheels;
+      for (const definition of spec.wheels ?? []) {
+        const wheel = glbGroup.getObjectByName(definition.name);
+        if (!wheel?.parent) continue;
+        const parent = wheel.parent;
+        const pivot = new THREE.Group();
+        pivot.position.copy(wheel.position);
+        wheel.position.set(0, 0, 0);
+        parent.add(pivot);
+        pivot.add(wheel);
+        this.customWheels.push({ wheel, pivot, front: definition.front, radius: definition.radius ?? 0.34 });
       }
       this.chassisGroup.add(glbGroup);
     });
@@ -726,6 +748,7 @@ export class CarVisual {
     const wrecked = state.wreckTimer > 0;
     this.chassisGroup.visible = !wrecked;
     for (const w of this.wheelMeshes) w.visible = !wrecked;
+    for (const root of this.proceduralWheelRoots) root.visible = !wrecked && !this.customHasWheels;
     if (this.labelSprite) this.labelSprite.visible = !wrecked;
 
     if (!wrecked && state.invulnTimer > 0) {
@@ -745,6 +768,10 @@ export class CarVisual {
     this.wheelSpin += (state.speed / 0.41) * dt;
     for (const w of this.wheelMeshes) {
       w.rotation.x = this.wheelSpin;
+    }
+    for (const { wheel, pivot, front, radius } of this.customWheels) {
+      pivot.rotation.y = front ? wheelSteer : 0;
+      wheel.rotateX(-state.speed * dt / Math.max(0.1, radius));
     }
 
     // Functional brake lights: subtle #CC1100 idle glow -> triples on braking + dynamic PointLight
@@ -792,6 +819,8 @@ export class CarVisual {
   }
 
   public dispose(): void {
+    this.disposed = true;
+    disposeModelGeometry(this.root);
     this.labelTex?.dispose();
   }
 }

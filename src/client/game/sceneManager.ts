@@ -30,6 +30,7 @@ export class SceneManager {
 
   private qualitySetting: GraphicsQuality = 'auto';
   private effectiveQuality: 'high' | 'low' = 'high';
+  private lightingMood: LightingMood = 'golden_hour';
   private postProcessMode: PostProcessMode = DEFAULT_SETTINGS.postProcess;
   private shadowMode: ShadowQuality = DEFAULT_SETTINGS.shadows;
   private resolutionScale = DEFAULT_SETTINGS.resolutionScale;
@@ -228,7 +229,7 @@ export class SceneManager {
         const prevRT = this.envRT;
         this.envRT = nextRT;
         this.scene.environment = nextRT.texture;
-        this.scene.environmentIntensity = 1.0;
+        this.setLightingMood(this.lightingMood);
         hdrTex.dispose();
         pmrem.dispose();
         prevRT?.dispose();
@@ -259,6 +260,7 @@ export class SceneManager {
   }
 
   public setLightingMood(mood: LightingMood): void {
+    this.lightingMood = mood;
     if (mood === 'overcast_dusk') {
       this.sunLight.color.setHex(0xefc49e);
       this.sunLight.intensity = 2.25;

@@ -1,3 +1,21 @@
 {
-  "models": []
+  "models": [
+    {
+      "id": "apex_gt",
+      "url": "https://raw.githubusercontent.com/mrdoob/three.js/r172/examples/models/gltf/ferrari.glb",
+      "yawDegrees": 180,
+      "length": 4.65,
+      "includesWheels": true,
+      "paintMeshes": ["body"],
+      "wheels": [
+        { "name": "wheel_fl", "front": true },
+        { "name": "wheel_fr", "front": true },
+        { "name": "wheel_rl", "front": false },
+        { "name": "wheel_rr", "front": false }
+      ],
+      "author": "vicent091036",
+      "source": "https://sketchfab.com/models/57bf6cc56931426e87494f554df1dab6",
+      "license": "CC-BY-4.0"
+    }
+  ]
 }
