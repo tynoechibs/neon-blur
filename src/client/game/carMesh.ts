@@ -175,9 +175,18 @@ export class CarVisual {
   private backfireTimer = 0;
   private disposed = false;
   private proceduralBody: THREE.Object3D[] = [];
+  private proceduralHeadlights: THREE.Object3D[] = [];
+  private proceduralBrakeBar: THREE.Object3D | null = null;
   private proceduralWheelRoots: THREE.Object3D[] = [];
   private customHasWheels = false;
-  private customWheels: { wheel: THREE.Object3D; pivot: THREE.Group; front: boolean; radius: number }[] = [];
+  private customWheels: {
+    wheel: THREE.Object3D;
+    pivot: THREE.Group;
+    front: boolean;
+    radius: number;
+    steerAxis: 'y' | 'z';
+    spinDir: number;
+  }[] = [];
 
   constructor(carId: CarId, skinId: SkinId, racerName: string, isLocalPlayer: boolean) {
     this.carId = carId;
@@ -587,10 +596,12 @@ export class CarVisual {
       const reflector = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.09, 0.08), reflectorMat);
       reflector.position.set(sx, 0.6, 2.25);
       this.chassisGroup.add(reflector);
+      this.proceduralHeadlights.push(reflector);
 
       const lens = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.12, 0.05), lensMat);
       lens.position.set(sx, 0.6, 2.31);
       this.chassisGroup.add(lens);
+      this.proceduralHeadlights.push(lens);
 
       const cone = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 13), coneMat);
       cone.rotation.x = -Math.PI / 2;
@@ -603,6 +614,7 @@ export class CarVisual {
     const brakeBar = new THREE.Mesh(new THREE.BoxGeometry(1.88, 0.12, 0.1), this.brakeLightMat);
     brakeBar.position.set(0, 0.74, -2.35);
     this.chassisGroup.add(brakeBar);
+    this.proceduralBrakeBar = brakeBar;
 
     // Ambient Occlusion contact grounding shadow decal at y = 0.02 above road
     const shadow = new THREE.Mesh(
@@ -695,36 +707,79 @@ export class CarVisual {
     void loadCustomCarModel(carId).then((model) => {
       if (!model) return;
       const { group: glbGroup, spec } = model;
-      if (this.disposed) { disposeModelGeometry(glbGroup); return; }
+      if (this.disposed) {
+        disposeModelGeometry(glbGroup);
+        return;
+      }
+
+      let matchedNativeBrake = false;
+      const paintMatSet = new Set(spec.paintMaterials ?? []);
+      const brakeMatSet = new Set(spec.brakeMaterials ?? []);
+
       glbGroup.traverse((obj) => {
         if ((obj as THREE.Mesh).isMesh) {
           const mesh = obj as THREE.Mesh;
           mesh.castShadow = true;
           mesh.receiveShadow = true;
-          if (spec.paintMeshes?.includes(mesh.name)) {
-            for (const mat of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) mat.dispose();
+
+          const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          const matMatchesPaint = mats.some((m) => paintMatSet.has(m.name));
+          const matMatchesBrake = mats.some((m) => brakeMatSet.has(m.name));
+
+          if (spec.paintMeshes?.includes(mesh.name) || matMatchesPaint) {
+            for (const mat of mats) mat.dispose();
             mesh.material = this.bodyMat;
-          } else if (spec.brakeMeshes?.includes(mesh.name)) {
-            for (const mat of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) mat.dispose();
+          } else if (spec.brakeMeshes?.includes(mesh.name) || matMatchesBrake) {
+            for (const mat of mats) mat.dispose();
             mesh.material = this.brakeLightMat;
+            matchedNativeBrake = true;
+          } else {
+            // Strip expensive KHR_materials_transmission render passes on imported glass to keep 60 FPS!
+            for (const mat of mats) {
+              const phys = mat as THREE.MeshPhysicalMaterial;
+              if (typeof phys.transmission === 'number' && phys.transmission > 0) {
+                phys.transmission = 0;
+                phys.transparent = true;
+                phys.opacity = Math.min(phys.opacity ?? 1, 0.58);
+                phys.roughness = Math.min(phys.roughness ?? 0.1, 0.08);
+                phys.needsUpdate = true;
+              }
+            }
           }
         }
       });
 
-      // Keep functional lights and exhaust; hide only the generated body.
+      // Keep functional cones, exhaust & shield; hide procedural body/headlights (and brake bar if native taillights bound)
       for (const child of this.proceduralBody) child.visible = false;
+      for (const hl of this.proceduralHeadlights) hl.visible = false;
+      if (this.proceduralBrakeBar && matchedNativeBrake) {
+        this.proceduralBrakeBar.visible = false;
+      }
+
       this.customHasWheels = spec.includesWheels ?? false;
       for (const root of this.proceduralWheelRoots) root.visible = !this.customHasWheels;
+
+      const spinDir = Math.cos(THREE.MathUtils.degToRad(spec.yawDegrees ?? 0)) >= 0 ? 1 : -1;
       for (const definition of spec.wheels ?? []) {
         const wheel = glbGroup.getObjectByName(definition.name);
         if (!wheel?.parent) continue;
         const parent = wheel.parent;
+        if (definition.resetRotation) {
+          wheel.rotation.set(0, 0, 0);
+        }
         const pivot = new THREE.Group();
         pivot.position.copy(wheel.position);
         wheel.position.set(0, 0, 0);
         parent.add(pivot);
         pivot.add(wheel);
-        this.customWheels.push({ wheel, pivot, front: definition.front, radius: definition.radius ?? 0.34 });
+        this.customWheels.push({
+          wheel,
+          pivot,
+          front: definition.front,
+          radius: definition.radius ?? 0.34,
+          steerAxis: definition.steerAxis ?? 'y',
+          spinDir,
+        });
       }
       this.chassisGroup.add(glbGroup);
     });
@@ -769,9 +824,13 @@ export class CarVisual {
     for (const w of this.wheelMeshes) {
       w.rotation.x = this.wheelSpin;
     }
-    for (const { wheel, pivot, front, radius } of this.customWheels) {
-      pivot.rotation.y = front ? wheelSteer : 0;
-      wheel.rotateX(-state.speed * dt / Math.max(0.1, radius));
+    for (const { wheel, pivot, front, radius, steerAxis, spinDir } of this.customWheels) {
+      if (steerAxis === 'z') {
+        pivot.rotation.z = front ? wheelSteer : 0;
+      } else {
+        pivot.rotation.y = front ? wheelSteer : 0;
+      }
+      wheel.rotateX((spinDir * state.speed * dt) / Math.max(0.1, radius));
     }
 
     // Functional brake lights: subtle #CC1100 idle glow -> triples on braking + dynamic PointLight
